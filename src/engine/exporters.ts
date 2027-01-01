@@ -179,7 +179,25 @@ function buildArchitectureMd(project: SlothSpecsProject): string {
   const modArchDiagram = generateModuleArchitectureDiagram(project);
   const stackItems = project.overview.stackItems ?? [];
   const legacyStack = project.overview.stack;
-  const cc = project.overview.crossCutting;
+  const crossCuttingItems = project.overview.crossCuttingItems ?? [];
+  const legacyCrossCutting = project.overview.crossCutting;
+
+  const crossCuttingSection =
+    crossCuttingItems.length > 0
+      ? crossCuttingItems
+          .map(
+            (item) =>
+              `- **${item.category}:** ${resolveMentionsToWikiLinks(item.details || '—', project, false)}`,
+          )
+          .join('\n')
+      : legacyCrossCutting
+        ? [
+            `- **Authentication & Authorization:** ${resolveMentionsToWikiLinks(legacyCrossCutting.auth || '—', project, false)}`,
+            `- **Error Handling & Retry:** ${resolveMentionsToWikiLinks(legacyCrossCutting.errorHandling || '—', project, false)}`,
+            `- **Testing Strategy:** ${resolveMentionsToWikiLinks(legacyCrossCutting.testing || '—', project, false)}`,
+            `- **Security & Privacy:** ${resolveMentionsToWikiLinks(legacyCrossCutting.security || '—', project, false)}`,
+          ].join('\n')
+        : '- _None listed._';
 
   const stackSection =
     stackItems.length > 0
@@ -268,10 +286,7 @@ function buildArchitectureMd(project: SlothSpecsProject): string {
     moduleRows,
     '',
     '## Cross-Cutting Concerns',
-    `- **Auth:** ${resolveMentionsToWikiLinks(cc.auth || '—', project, false)}`,
-    `- **Error Handling:** ${resolveMentionsToWikiLinks(cc.errorHandling || '—', project, false)}`,
-    `- **Testing:** ${resolveMentionsToWikiLinks(cc.testing || '—', project, false)}`,
-    `- **Security:** ${resolveMentionsToWikiLinks(cc.security || '—', project, false)}`,
+    crossCuttingSection,
     '',
     '## Decision Log (ADRs)',
     adrSection,

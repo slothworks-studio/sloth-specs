@@ -2,7 +2,12 @@ import React, { useState } from 'react';
 import { Network, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useProjectStore } from '../store/ProjectStoreContext';
 import { nextId, slugify } from '../model/ids';
-import { STACK_CATEGORIES, type StackCategory } from '../model/types';
+import {
+  CROSS_CUTTING_CATEGORIES,
+  STACK_CATEGORIES,
+  type CrossCuttingCategory,
+  type StackCategory,
+} from '../model/types';
 import { MentionTextarea } from '../components/common/MentionInput';
 import { EntityBadge } from '../components/common/EntityBadge';
 import { Select } from '../components/common/Select';
@@ -12,9 +17,12 @@ export const OverviewView: React.FC = () => {
   const [newConstraint, setNewConstraint] = useState('');
   const [newStackCategory, setNewStackCategory] = useState<StackCategory>('Frontend');
   const [newStackName, setNewStackName] = useState('');
+  const [newCrossCategory, setNewCrossCategory] = useState<CrossCuttingCategory>('Authentication & Authorization');
+  const [newCrossDetails, setNewCrossDetails] = useState('');
 
   const { overview } = project;
   const stackItems = overview.stackItems ?? [];
+  const crossCuttingItems = overview.crossCuttingItems ?? [];
   const errorCount = traceIndex.audit.filter((a) => a.severity === 'error').length;
   const warningCount = traceIndex.audit.filter((a) => a.severity === 'warning').length;
 
@@ -69,17 +77,53 @@ export const OverviewView: React.FC = () => {
     }));
   };
 
-  const updateCross = (key: keyof typeof overview.crossCutting, val: string) => {
+  const addCrossCuttingItem = () => {
+    const clean = newCrossDetails.trim();
+    if (!clean) return;
+    updateProject((prev) => {
+      const { id, counters } = nextId(prev.counters, 'CCC');
+      return {
+        ...prev,
+        counters,
+        overview: {
+          ...prev.overview,
+          crossCuttingItems: [
+            ...(prev.overview.crossCuttingItems ?? []),
+            { id, category: newCrossCategory, details: clean },
+          ],
+        },
+      };
+    });
+    setNewCrossDetails('');
+  };
+
+  const updateCrossCuttingItem = (
+    id: string,
+    patch: { category?: CrossCuttingCategory; details?: string },
+    coalesceKey?: string,
+  ) => {
     updateProject(
       (prev) => ({
         ...prev,
         overview: {
           ...prev.overview,
-          crossCutting: { ...prev.overview.crossCutting, [key]: val },
+          crossCuttingItems: (prev.overview.crossCuttingItems ?? []).map((item) =>
+            item.id === id ? { ...item, ...patch } : item,
+          ),
         },
       }),
-      { coalesceKey: `cross:${key}` },
+      coalesceKey ? { coalesceKey } : undefined,
     );
+  };
+
+  const removeCrossCuttingItem = (id: string) => {
+    updateProject((prev) => ({
+      ...prev,
+      overview: {
+        ...prev.overview,
+        crossCuttingItems: (prev.overview.crossCuttingItems ?? []).filter((item) => item.id !== id),
+      },
+    }));
   };
 
   const addConstraint = () => {
@@ -353,25 +397,84 @@ export const OverviewView: React.FC = () => {
 
       {/* Cross-Cutting Concerns */}
       <section className="qs-panel rounded-xl p-4 space-y-3">
-        <h3 className="text-xs font-semibold uppercase tracking-wider qs-muted">Cross-Cutting Concerns</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {(
-            [
-              ['auth', 'Authentication & Authorization'],
-              ['errorHandling', 'Error Handling & Retry'],
-              ['testing', 'Testing Strategy'],
-              ['security', 'Security & Privacy'],
-            ] as const
-          ).map(([key, label]) => (
-            <div key={key} className="space-y-1 min-w-0">
-              <span className="text-xs font-medium qs-muted">{label}</span>
-              <MentionTextarea
-                rows={2}
-                value={overview.crossCutting[key]}
-                onChange={(val) => updateCross(key, val)}
-              />
-            </div>
-          ))}
+        <div>
+          <h3 className="text-xs font-semibold uppercase tracking-wider qs-muted">
+            Cross-Cutting Concerns ({crossCuttingItems.length})
+          </h3>
+          <p className="text-[11px] qs-muted mt-0.5">
+            Track system-wide concerns like auth, retries, observability, security, or offline sync — choose a category and reference entities with @ID.
+          </p>
+        </div>
+
+        {crossCuttingItems.length === 0 ? (
+          <p className="text-xs qs-muted italic">No cross-cutting concerns yet. Add one below.</p>
+        ) : (
+          <ul className="space-y-2.5">
+            {crossCuttingItems.map((item) => (
+              <li key={item.id} className="flex flex-wrap sm:flex-nowrap items-start gap-2 min-w-0">
+                <span className="text-cyan-400 font-bold text-base leading-none shrink-0 mt-2.5" aria-hidden="true">
+                  •
+                </span>
+                <Select
+                  ariaLabel="Cross-cutting concern category"
+                  size="xs"
+                  value={item.category}
+                  onChange={(val) =>
+                    updateCrossCuttingItem(item.id, { category: val as CrossCuttingCategory })
+                  }
+                  options={CROSS_CUTTING_CATEGORIES.map((cat) => ({ value: cat, label: cat }))}
+                  className="!w-full sm:!w-60 shrink-0 min-h-[36px]"
+                />
+                <div className="flex-1 min-w-0">
+                  <MentionTextarea
+                    rows={2}
+                    ariaLabel={`${item.category} details`}
+                    value={item.details}
+                    onChange={(val) =>
+                      updateCrossCuttingItem(item.id, { details: val }, `ccc:${item.id}`)
+                    }
+                    placeholder="Describe policy, behavior, or constraints (supports @ID mentions)..."
+                  />
+                </div>
+                <button
+                  type="button"
+                  aria-label={`Remove ${item.category} (${item.id})`}
+                  onClick={() => removeCrossCuttingItem(item.id)}
+                  className="qs-btn qs-btn-danger !p-2 shrink-0 mt-0.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="flex flex-wrap sm:flex-nowrap items-start gap-2 pt-2 border-t qs-border-subtle">
+          <Select
+            ariaLabel="New cross-cutting concern category"
+            size="xs"
+            value={newCrossCategory}
+            onChange={(val) => setNewCrossCategory(val as CrossCuttingCategory)}
+            options={CROSS_CUTTING_CATEGORIES.map((cat) => ({ value: cat, label: cat }))}
+            className="!w-full sm:!w-60 shrink-0 min-h-[36px]"
+          />
+          <div className="flex-1 min-w-0">
+            <MentionTextarea
+              rows={2}
+              ariaLabel="New cross-cutting concern details"
+              value={newCrossDetails}
+              onChange={setNewCrossDetails}
+              placeholder="Add cross-cutting concern details (supports @ID mentions)..."
+            />
+          </div>
+          <button
+            type="button"
+            onClick={addCrossCuttingItem}
+            className="qs-btn qs-btn-primary shrink-0 mt-0.5"
+          >
+            <Plus className="w-4 h-4" />
+            Add
+          </button>
         </div>
       </section>
 

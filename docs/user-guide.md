@@ -70,7 +70,8 @@ Every item receives a permanent, monotonically increasing ID that never changes 
 ## 4. Workspace Tour
 
 ### Overview
-- Project summary, **flexible bulleted Tech Stack** (choose a category from the styled dropdown and enter any product/tool name freely), Non-Negotiables, Cross-Cutting Concerns (Auth, Error Handling, Testing, Security), and Architecture Decision Records (`ADR-XX`).
+- Project summary, **flexible bulleted Tech Stack** (choose a category from the styled dropdown and enter any product/tool name freely), Non-Negotiables, **flexible bulleted Cross-Cutting Concerns** (choose a category such as Auth, Error Handling, Testing, Security, Observability, Performance, Offline & Sync, etc. and write notes with `@ID` mentions), and Architecture Decision Records (`ADR-XX`).
+- Projects saved in older schema versions (e.g., v1 fixed-slot Tech Stack / Cross-Cutting Concerns) are **automatically migrated and saved** when opened or imported.
 
 ### Terminology
 - Standalone two-column **Term / Meaning** table for project vocabulary and acronyms.

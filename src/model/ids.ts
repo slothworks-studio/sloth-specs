@@ -1,12 +1,12 @@
-import type {
-  SlothSpecsProject,
-  ResourceDef,
-  ResourceFunction,
-  StackCategory,
-  StackEntry,
-  TerminologyEntry,
-  TypeRef,
+import {
+  CURRENT_SCHEMA_VERSION,
+  MIN_SUPPORTED_SCHEMA_VERSION,
+  type SlothSpecsProject,
+  type ResourceDef,
+  type ResourceFunction,
+  type TypeRef,
 } from './types';
+import { isSupportedSchemaVersion, migrateProject } from './migrations';
 
 export type IdPrefix =
   | 'SCH'
@@ -24,6 +24,7 @@ export type IdPrefix =
   | 'PROP'
   | 'PARAM'
   | 'STK'
+  | 'CCC'
   | 'CLR'
   | 'TOK'
   | 'RULE'
@@ -141,84 +142,15 @@ export function makeTermId(): string {
 }
 
 export type ValidationResult =
-  | { ok: true; project: SlothSpecsProject }
+  | { ok: true; project: SlothSpecsProject; migrated: boolean; fromVersion: number }
   | { ok: false; error: string };
 
-const LEGACY_STACK_MAP: Array<[keyof NonNullable<SlothSpecsProject['overview']['stack']>, StackCategory]> = [
-  ['frontend', 'Frontend'],
-  ['backend', 'Backend'],
-  ['database', 'Database / Storage'],
-  ['auth', 'Auth / Identity'],
-  ['deployment', 'Infrastructure / Deploy'],
-];
-
 /**
- * Ensures loaded/imported projects conform to the current shape, migrating legacy
- * fixed-slot `overview.stack` entries into `overview.stackItems` when absent.
+ * Ensures loaded/imported projects conform to the current schema version,
+ * running any required versioned migrations (e.g. v1 -> v2) and normalizing optional fields.
  */
-export function normalizeProject(project: SlothSpecsProject): SlothSpecsProject {
-  let counters = { ...(project.counters ?? {}) };
-  let stackItems: StackEntry[];
-
-  if (Array.isArray(project.overview.stackItems)) {
-    stackItems = project.overview.stackItems;
-  } else {
-    stackItems = [];
-    const legacy = project.overview.stack;
-    if (legacy && typeof legacy === 'object') {
-      for (const [key, category] of LEGACY_STACK_MAP) {
-        const val = typeof legacy[key] === 'string' ? legacy[key].trim() : '';
-        if (!val) continue;
-        const generated = nextId(counters, 'STK');
-        counters = generated.counters;
-        stackItems.push({ id: generated.id, category, name: val });
-      }
-    }
-  }
-
-  const ds = project.designSystem;
-  const designSystem = {
-    colors: Array.isArray(ds?.colors) ? ds.colors : [],
-    tokens: Array.isArray(ds?.tokens) ? ds.tokens : [],
-    rules: Array.isArray(ds?.rules) ? ds.rules : [],
-    assets: Array.isArray(ds?.assets) ? ds.assets : [],
-  };
-
-  const terminology: TerminologyEntry[] = Array.isArray(project.terminology)
-    ? project.terminology
-        .filter((e): e is TerminologyEntry => Boolean(e && typeof e === 'object'))
-        .map((e) => ({
-          id: typeof e.id === 'string' && e.id.trim() ? e.id : makeTermId(),
-          term: typeof e.term === 'string' ? e.term : '',
-          meaning: typeof e.meaning === 'string' ? e.meaning : '',
-        }))
-    : [];
-
-  return {
-    ...project,
-    counters,
-    overview: {
-      ...project.overview,
-      stackItems,
-    },
-    terminology,
-    features: project.features.map((f) => ({
-      ...f,
-      requirements: f.requirements.map((r) => ({
-        ...r,
-        tags: Array.isArray(r.tags) ? r.tags : [],
-      })),
-    })),
-    shells: project.shells.map((s) => ({
-      ...s,
-      assetIds: Array.isArray(s.assetIds) ? s.assetIds : [],
-    })),
-    components: project.components.map((c) => ({
-      ...c,
-      assetIds: Array.isArray(c.assetIds) ? c.assetIds : [],
-    })),
-    designSystem,
-  };
+export function normalizeProject(project: SlothSpecsProject | Record<string, unknown>): SlothSpecsProject {
+  return migrateProject(project).project;
 }
 
 export function validateProjectJson(raw: unknown): ValidationResult {
@@ -226,10 +158,10 @@ export function validateProjectJson(raw: unknown): ValidationResult {
     return { ok: false, error: 'Project JSON must be an object.' };
   }
   const obj = raw as Record<string, unknown>;
-  if (obj.schemaVersion !== 1) {
+  if (!isSupportedSchemaVersion(obj.schemaVersion)) {
     return {
       ok: false,
-      error: `Unsupported schemaVersion: ${String(obj.schemaVersion)} (expected 1).`,
+      error: `Unsupported schemaVersion: ${String(obj.schemaVersion)} (supported: ${MIN_SUPPORTED_SCHEMA_VERSION}..${CURRENT_SCHEMA_VERSION}).`,
     };
   }
   if (typeof obj.name !== 'string' || !obj.name.trim()) {
@@ -261,8 +193,15 @@ export function validateProjectJson(raw: unknown): ValidationResult {
   if (!hasStackItems && !hasLegacyStack) {
     return { ok: false, error: 'Project overview is missing "stackItems" (or legacy "stack").' };
   }
-  if (!overview.crossCutting || typeof overview.crossCutting !== 'object') {
-    return { ok: false, error: 'Project overview is missing "crossCutting".' };
+  const hasCrossCuttingItems = Array.isArray(overview.crossCuttingItems);
+  const hasLegacyCrossCutting = Boolean(
+    overview.crossCutting && typeof overview.crossCutting === 'object',
+  );
+  if (!hasCrossCuttingItems && !hasLegacyCrossCutting) {
+    return {
+      ok: false,
+      error: 'Project overview is missing "crossCuttingItems" (or legacy "crossCutting").',
+    };
   }
   if (!Array.isArray(overview.nonNegotiables)) {
     return { ok: false, error: 'Project overview is missing "nonNegotiables" array.' };
@@ -271,8 +210,8 @@ export function validateProjectJson(raw: unknown): ValidationResult {
     return { ok: false, error: 'Project overview is missing "decisions" array.' };
   }
 
-  const normalized = normalizeProject({
-    ...(obj as unknown as SlothSpecsProject),
+  const migrated = migrateProject({
+    ...obj,
     id: typeof obj.id === 'string' && obj.id.trim() ? obj.id : makeProjectId(),
     slug: typeof obj.slug === 'string' && obj.slug.trim() ? obj.slug : slugify(obj.name),
     updatedAt:
@@ -281,5 +220,10 @@ export function validateProjectJson(raw: unknown): ValidationResult {
         : new Date().toISOString(),
   });
 
-  return { ok: true, project: normalized };
+  return {
+    ok: true,
+    project: migrated.project,
+    migrated: migrated.migrated,
+    fromVersion: migrated.fromVersion,
+  };
 }

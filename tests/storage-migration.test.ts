@@ -6,6 +6,7 @@ import {
   getMeta,
   getStorageBackendName,
   loadAllProjects,
+  loadAllProjectsWithMigrationInfo,
   saveProject,
   setMeta,
 } from '../src/store/storage';
@@ -107,5 +108,50 @@ describe('Storage backend & legacy quick-specs migration', () => {
     const loaded = await loadAllProjects();
     expect(loaded.map((p) => p.id)).toEqual(['cur-1']);
     expect(await getMeta('migratedFromQuickSpecs')).toBe('1');
+  });
+
+  it('auto-migrates stored v1 projects to v2 on open and persists upgraded records', async () => {
+    const v1Base = createBlankProject('Legacy V1 Project');
+    const v1Project = {
+      ...v1Base,
+      id: 'v1-proj',
+      schemaVersion: 1,
+      overview: {
+        summary: 'Saved under schema v1',
+        stackItems: [{ id: 'STK-01', category: 'Frontend', name: 'React' }],
+        nonNegotiables: [],
+        crossCutting: {
+          auth: 'JWT auth',
+          errorHandling: 'Retry 3x',
+          testing: '',
+          security: 'HTTPS only',
+        },
+        decisions: [],
+      },
+    };
+
+    fakeLs.setItem('sloth-specs:projects:v1', JSON.stringify([v1Project]));
+
+    const firstOpen = await loadAllProjectsWithMigrationInfo();
+    expect(firstOpen.migratedCount).toBe(1);
+    expect(firstOpen.projects).toHaveLength(1);
+    expect(firstOpen.projects[0].schemaVersion).toBe(2);
+    expect(firstOpen.projects[0].overview.crossCuttingItems).toHaveLength(3);
+    expect(firstOpen.projects[0].overview.crossCuttingItems[0]).toMatchObject({
+      category: 'Authentication & Authorization',
+      details: 'JWT auth',
+    });
+
+    // Confirm upgraded v2 project was persisted back to storage
+    const storedRaw = JSON.parse(fakeLs.getItem('sloth-specs:projects:v1') ?? '[]') as Array<
+      Record<string, unknown>
+    >;
+    expect(storedRaw[0].schemaVersion).toBe(2);
+    expect((storedRaw[0].overview as Record<string, unknown>).crossCutting).toBeUndefined();
+
+    // Subsequent open should require zero migrations
+    const secondOpen = await loadAllProjectsWithMigrationInfo();
+    expect(secondOpen.migratedCount).toBe(0);
+    expect(secondOpen.projects[0].schemaVersion).toBe(2);
   });
 });

@@ -60,6 +60,8 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
     expect(arch).toContain('```mermaid\nflowchart LR');
     expect(arch).toContain('Does NOT Own');
     expect(arch).toContain('./terminology.md');
+    expect(arch).toContain('- **Authentication & Authorization:**');
+    expect(arch).toContain('- **Security & Privacy:**');
 
     const uiux = await loaded.file('docs/ui-ux.md')!.async('string');
     expect(uiux).toContain('```mermaid\nflowchart TD');

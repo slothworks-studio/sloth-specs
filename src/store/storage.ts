@@ -1,5 +1,6 @@
 import type { SlothSpecsProject } from '../model/types';
 import { validateProjectJson } from '../model/ids';
+import { migrateProject } from '../model/migrations';
 
 const DB_NAME = 'sloth-specs-db';
 const DB_VERSION = 1;
@@ -241,28 +242,70 @@ export async function getStorageBackendName(): Promise<BackendKind> {
   return detectBackend();
 }
 
-export async function loadAllProjects(): Promise<SlothSpecsProject[]> {
-  const backend = await detectBackend();
+export interface LoadedProjectsResult {
+  projects: SlothSpecsProject[];
+  migratedCount: number;
+}
+
+async function loadRawProjects(backend: BackendKind): Promise<unknown[]> {
   if (backend === 'indexeddb') {
     const db = await openIdb();
-    const list = await idbGetAllProjects(db);
-    return list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return idbGetAllProjects(db);
   }
   if (backend === 'localstorage') {
     try {
       const raw = localStorage.getItem(LS_PROJECTS_KEY);
       if (!raw) return [];
-      const parsed = JSON.parse(raw) as SlothSpecsProject[];
-      return Array.isArray(parsed)
-        ? parsed.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-        : [];
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
   }
-  return Array.from(memoryProjects.values()).sort((a, b) =>
-    b.updatedAt.localeCompare(a.updatedAt),
-  );
+  return Array.from(memoryProjects.values());
+}
+
+/**
+ * Loads all stored projects, automatically upgrading any legacy schema versions
+ * to CURRENT_SCHEMA_VERSION and persisting upgraded records back to storage.
+ */
+export async function loadAllProjectsWithMigrationInfo(): Promise<LoadedProjectsResult> {
+  const backend = await detectBackend();
+  const rawList = await loadRawProjects(backend);
+  const migratedProjects: SlothSpecsProject[] = [];
+  const toPersist: SlothSpecsProject[] = [];
+
+  for (const raw of rawList) {
+    if (!raw || typeof raw !== 'object') continue;
+    try {
+      const res = migrateProject(raw);
+      migratedProjects.push(res.project);
+      if (res.migrated) {
+        toPersist.push(res.project);
+      }
+    } catch {
+      // Skip corrupted/unsupported future entries without blocking remaining projects
+    }
+  }
+
+  for (const upgraded of toPersist) {
+    try {
+      await saveProject(upgraded);
+    } catch {
+      // Non-fatal; in-memory migrated copy is still returned
+    }
+  }
+
+  migratedProjects.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+  return {
+    projects: migratedProjects,
+    migratedCount: toPersist.length,
+  };
+}
+
+export async function loadAllProjects(): Promise<SlothSpecsProject[]> {
+  const { projects } = await loadAllProjectsWithMigrationInfo();
+  return projects;
 }
 
 export async function saveProject(project: SlothSpecsProject): Promise<void> {
@@ -278,7 +321,9 @@ export async function saveProject(project: SlothSpecsProject): Promise<void> {
     });
   }
   if (backend === 'localstorage') {
-    const existing = await loadAllProjects();
+    const existing = (await loadRawProjects('localstorage')).filter(
+      (p): p is SlothSpecsProject => Boolean(p && typeof p === 'object' && 'id' in p),
+    );
     const filtered = existing.filter((p) => p.id !== project.id);
     filtered.push(project);
     try {

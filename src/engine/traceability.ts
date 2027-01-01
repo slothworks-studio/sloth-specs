@@ -219,10 +219,9 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
   for (const nn of project.overview.nonNegotiables) {
     scanMentions('OVERVIEW', 'unknown', 'Project Overview', nn, 'nonNegotiables');
   }
-  scanMentions('OVERVIEW', 'unknown', 'Project Overview', project.overview.crossCutting.auth, 'crossCutting.auth');
-  scanMentions('OVERVIEW', 'unknown', 'Project Overview', project.overview.crossCutting.errorHandling, 'crossCutting.errorHandling');
-  scanMentions('OVERVIEW', 'unknown', 'Project Overview', project.overview.crossCutting.testing, 'crossCutting.testing');
-  scanMentions('OVERVIEW', 'unknown', 'Project Overview', project.overview.crossCutting.security, 'crossCutting.security');
+  for (const item of project.overview.crossCuttingItems ?? []) {
+    scanMentions('OVERVIEW', 'unknown', 'Project Overview', item.details, `crossCutting:${item.category}`);
+  }
   for (const adr of project.overview.decisions) {
     scanMentions(adr.id, 'adr', adr.title, adr.decision, 'decision');
     scanMentions(adr.id, 'adr', adr.title, adr.rationale, 'rationale');

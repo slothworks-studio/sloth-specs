@@ -22,6 +22,8 @@ Before proposing a big feature, keep the project's core principles in mind:
 3. **Traceability is first-class:** New entity relationships should stay compatible with stable IDs, inline `@ID` mentions, backlinks, Health checks, and exports.
 4. **Tablet + desktop parity:** Interactive canvases and controls should work smoothly with mouse, touch, and stylus.
 5. **Themed UI consistency:** Never introduce raw unstyled native `<select>` elements — always use `src/components/common/Select.tsx` and keep dark/light theme support intact.
+6. **Automatic schema migrations:** Always provide a versioned migration path in `src/model/migrations.ts` from every previous `schemaVersion` and automatically upgrade and persist stored/imported projects on open.
+7. **Docs stay in sync:** Always update `docs/spec.md`, `docs/user-guide.md`, and any affected repository documentation whenever features are added, altered, or deprecated.
 
 ---
 
@@ -44,7 +46,8 @@ Before proposing a big feature, keep the project's core principles in mind:
 4. Make sure:
    - `dist-singlefile/sloth-specs.html` still builds cleanly as a single file with **zero** external CDN `<script>`/`<link>` tags or `@import url(http...)` rules.
    - No raw `<select>` elements were added in `src/`.
-   - Storage changes stay backwards-compatible (don't silently break existing `.slothspecs.json` or legacy `.quickspecs.json` imports).
+   - Storage and schema changes include an ordered migration step in `src/model/migrations.ts` that upgrades and persists projects automatically on open/import (never silently break existing `.slothspecs.json` or legacy `.quickspecs.json` files).
+   - Documentation (`docs/spec.md`, `docs/user-guide.md`, and any affected repo docs) is updated alongside added, altered, or deprecated features.
    - No personal paths, credentials, or workstation-specific config are committed.
 5. Submit your PR using the PR template and hang tight while the sloth wakes up to review it.
 

@@ -255,9 +255,47 @@ export interface DecisionRecord {
   rationale: string;
 }
 
+export type StackCategory =
+  | 'Frontend'
+  | 'Backend'
+  | 'Database / Storage'
+  | 'Auth / Identity'
+  | 'Infrastructure / Deploy'
+  | 'Mobile / Desktop'
+  | 'Hardware / Firmware'
+  | 'Messaging / Protocol'
+  | 'Observability / Testing'
+  | 'Other';
+
+export interface StackEntry {
+  id: string;                  // 'STK-01'
+  category: StackCategory;
+  name: string;
+}
+
+export type CrossCuttingCategory =
+  | 'Authentication & Authorization'
+  | 'Error Handling & Retry'
+  | 'Testing Strategy'
+  | 'Security & Privacy'
+  | 'Logging & Observability'
+  | 'Performance & Caching'
+  | 'Offline & Sync'
+  | 'Accessibility & i18n'
+  | 'Compliance & Audit'
+  | 'Other';
+
+export interface CrossCuttingEntry {
+  id: string;                  // 'CCC-01'
+  category: CrossCuttingCategory;
+  details: string;             // supports inline @ID mentions
+}
+
 export interface ProjectOverview {
   summary: string;
-  stack: {
+  stackItems: StackEntry[];
+  /** @deprecated Legacy v1 fixed-slot tech stack migrated automatically to stackItems */
+  stack?: {
     frontend: string;
     backend: string;
     database: string;
@@ -265,7 +303,9 @@ export interface ProjectOverview {
     deployment: string;
   };
   nonNegotiables: string[];
-  crossCutting: {
+  crossCuttingItems: CrossCuttingEntry[];
+  /** @deprecated Legacy v1 fixed-slot cross-cutting concerns migrated automatically to crossCuttingItems */
+  crossCutting?: {
     auth: string;
     errorHandling: string;
     testing: string;
@@ -275,7 +315,7 @@ export interface ProjectOverview {
 }
 
 export interface SlothSpecsProject {
-  schemaVersion: 1;
+  schemaVersion: 2;            // CURRENT_SCHEMA_VERSION (v1 projects auto-migrate on open/import)
   id: string;
   name: string;
   slug: string;
@@ -298,8 +338,9 @@ export interface SlothSpecsProject {
 
 - **Multi-project IndexedDB store:** Auto-saves active project on every change (debounced ~300ms). Top-bar project switcher allows creating, duplicating, renaming, and deleting projects.
 - **Undo / Redo:** In-memory history stack (up to 50 snapshots) bound to `Ctrl/Cmd+Z` and `Ctrl/Cmd+Shift+Z` plus toolbar buttons.
+- **Versioned Auto-Migration on Open & Import (`src/model/migrations.ts`):** Every structural schema change increments `CURRENT_SCHEMA_VERSION` and appends an ordered migration step (`v1 -> v2`, etc.). Loading projects from IndexedDB/localStorage automatically migrates any older `schemaVersion` to the current version and persists the upgraded copy back to storage; JSON import/open runs the same pipeline for `.slothspecs.json` and legacy `.quickspecs.json` files.
 - **Portable JSON I/O:**
-  - **Export `.slothspecs.json`** and **Import `.slothspecs.json`** (also accepts legacy `.quickspecs.json`; validates `schemaVersion`, reports clear errors on malformed JSON).
+  - **Export `.slothspecs.json`** and **Import `.slothspecs.json`** (also accepts legacy `.quickspecs.json`; validates `schemaVersion` within `1..CURRENT_SCHEMA_VERSION`, auto-migrates older versions, and reports clear errors on malformed or unsupported future versions).
   - **Desktop File System Access API (progressive enhancement):** When `window.showSaveFilePicker` / `showOpenFilePicker` is available (Chromium desktop browsers), offer "Save to File" / "Open File" so edits can overwrite a local `.slothspecs.json` directly.
 - **Built-in "Load Sample Project" button:** Loads a complete, realistic mini-project (*FieldNote Sensor Hub*) containing:
   - 4 Schemas (`SCH-01 User`, `SCH-02 SensorNode`, `SCH-03 Reading` referencing `SCH-02`, `SCH-04 FieldReport` referencing `SCH-01` & `SCH-03[]`)

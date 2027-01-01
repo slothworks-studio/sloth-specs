@@ -1,9 +1,9 @@
-import type { SlothSpecsProject } from './types';
+import { CURRENT_SCHEMA_VERSION, type SlothSpecsProject } from './types';
 import { makeProjectId, slugify } from './ids';
 
 export function createBlankProject(name = 'Untitled Spec'): SlothSpecsProject {
   return {
-    schemaVersion: 1,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
     id: makeProjectId(),
     name,
     slug: slugify(name),
@@ -24,6 +24,7 @@ export function createBlankProject(name = 'Untitled Spec'): SlothSpecsProject {
       PROP: 0,
       PARAM: 0,
       STK: 0,
+      CCC: 0,
       CLR: 0,
       TOK: 0,
       RULE: 0,
@@ -33,12 +34,7 @@ export function createBlankProject(name = 'Untitled Spec'): SlothSpecsProject {
       summary: '',
       stackItems: [],
       nonNegotiables: [],
-      crossCutting: {
-        auth: '',
-        errorHandling: '',
-        testing: '',
-        security: '',
-      },
+      crossCuttingItems: [],
       decisions: [],
     },
     terminology: [],
@@ -60,7 +56,7 @@ export function createBlankProject(name = 'Untitled Spec'): SlothSpecsProject {
 
 export function createSampleProject(): SlothSpecsProject {
   return {
-    schemaVersion: 1,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
     id: makeProjectId(),
     name: 'FieldNote Sensor Hub',
     slug: 'fieldnote-sensor-hub',
@@ -84,6 +80,7 @@ export function createSampleProject(): SlothSpecsProject {
       PROP: 18,
       PARAM: 3,
       STK: 6,
+      CCC: 4,
       CLR: 5,
       TOK: 5,
       RULE: 2,
@@ -105,12 +102,28 @@ export function createSampleProject(): SlothSpecsProject {
         'Schemas reference each other strictly by ref(SCH-XX) IDs — never duplicate embedded object shapes.',
         'Uploaded FieldReports must retain immutable Reading snapshots captured from the physical sensor.',
       ],
-      crossCutting: {
-        auth: 'Signed-out technicians are routed to @SHL-02; cached tokens allow offline field work for up to 7 days.',
-        errorHandling: 'Transient sync failures enqueue reports for exponential-backoff retry with clear status badges.',
-        testing: 'Unit tests for schema validators and sync queue state machine; E2E walkthrough of offline capture.',
-        security: 'TLS 1.3 in transit for @RES-02, least-privilege role checks distinguishing @ROLE-01 and @ROLE-02.',
-      },
+      crossCuttingItems: [
+        {
+          id: 'CCC-01',
+          category: 'Authentication & Authorization',
+          details: 'Signed-out technicians are routed to @SHL-02; cached tokens allow offline field work for up to 7 days.',
+        },
+        {
+          id: 'CCC-02',
+          category: 'Error Handling & Retry',
+          details: 'Transient sync failures enqueue reports for exponential-backoff retry with clear status badges.',
+        },
+        {
+          id: 'CCC-03',
+          category: 'Testing Strategy',
+          details: 'Unit tests for schema validators and sync queue state machine; E2E walkthrough of offline capture.',
+        },
+        {
+          id: 'CCC-04',
+          category: 'Security & Privacy',
+          details: 'TLS 1.3 in transit for @RES-02, least-privilege role checks distinguishing @ROLE-01 and @ROLE-02.',
+        },
+      ],
       decisions: [
         {
           id: 'ADR-01',

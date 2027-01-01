@@ -1,12 +1,18 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import type { DesignTab, NavSection, SlothSpecsProject, UiUxTab } from '../model/types';
+import {
+  CURRENT_SCHEMA_VERSION,
+  type DesignTab,
+  type NavSection,
+  type SlothSpecsProject,
+  type UiUxTab,
+} from '../model/types';
 import { createBlankProject, createSampleProject } from '../model/sampleProject';
 import { makeProjectId, normalizeProject, slugify } from '../model/ids';
 import {
   deleteProjectById,
   getMeta,
   getStorageBackendName,
-  loadAllProjects,
+  loadAllProjectsWithMigrationInfo,
   saveProject,
   setMeta,
   type FilePickerHandle,
@@ -165,18 +171,23 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
       const nextTheme: ThemeMode = storedTheme === 'light' ? 'light' : 'dark';
       applyThemeClass(nextTheme);
 
-      const loaded = await loadAllProjects();
+      const { projects: loaded, migratedCount } = await loadAllProjectsWithMigrationInfo();
       const storedActiveId = await getMeta(META_ACTIVE_PROJECT);
       if (cancelled) return;
       setStorageBackend(backend);
       setTheme(nextTheme);
 
       if (loaded.length > 0) {
-        const normalizedList = loaded.map(normalizeProject);
-        setProjects(normalizedList);
-        const target = normalizedList.find((p) => p.id === storedActiveId) ?? normalizedList[0];
+        setProjects(loaded);
+        const target = loaded.find((p) => p.id === storedActiveId) ?? loaded[0];
         setActiveId(target.id);
         setSelectedIds(pickInitialSelection(target));
+        if (migratedCount > 0) {
+          pushToast(
+            `Upgraded ${migratedCount} project${migratedCount === 1 ? '' : 's'} to schema v${CURRENT_SCHEMA_VERSION}`,
+            'info',
+          );
+        }
       } else {
         setProjects([]);
         setActiveId(null);
@@ -187,7 +198,7 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [pushToast]);
 
   const activeProject = useMemo(() => {
     if (!activeId) return null;
@@ -464,8 +475,9 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const importProject = useCallback(
     (imported: SlothSpecsProject) => {
+      const normalized = normalizeProject(imported);
       const withUniqueId: SlothSpecsProject = {
-        ...imported,
+        ...normalized,
         id: makeProjectId(),
         updatedAt: new Date().toISOString(),
       };

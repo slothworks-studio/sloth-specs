@@ -236,6 +236,17 @@ async function main() {
       await page.getByRole('button', { name: 'Remove ESP32-S3' }).click();
       console.log(`  OK: Flexible bulleted Tech Stack & styled dark-mode Select (${listboxBg}) verified`);
 
+      // Verify flexible bulleted Cross-Cutting Concerns in Overview + styled custom Select dropdown
+      await page.getByRole('combobox', { name: 'New cross-cutting concern category' }).click();
+      const crossListbox = page.getByRole('listbox', { name: 'New cross-cutting concern category' });
+      await crossListbox.waitFor({ state: 'visible' });
+      await crossListbox.getByRole('option', { name: 'Logging & Observability' }).click();
+      await page.getByLabel('New cross-cutting concern details').fill('Emit structured JSON logs for @RES-02 calls.');
+      await page.locator('section', { hasText: 'Cross-Cutting Concerns' }).getByRole('button', { name: 'Add', exact: true }).click();
+      await page.getByRole('button', { name: /Remove Logging & Observability/ }).waitFor({ state: 'visible' });
+      await page.getByRole('button', { name: /Remove Logging & Observability/ }).click();
+      console.log('  OK: Flexible bulleted Cross-Cutting Concerns add/remove verified');
+
       await assertNoOverlaps(page, 'Overview');
 
       // Terminology standalone two-column table view

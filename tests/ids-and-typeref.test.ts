@@ -12,6 +12,8 @@ import {
 } from '../src/model/ids';
 import { buildTraceabilityIndex } from '../src/engine/traceability';
 import { createBlankProject, createSampleProject } from '../src/model/sampleProject';
+import { CURRENT_SCHEMA_VERSION } from '../src/model/types';
+import { migrateProject } from '../src/model/migrations';
 import { clampRect, GRID_DIMS } from '../src/model/grid';
 
 describe('Stable ID generator & helpers', () => {
@@ -75,20 +77,26 @@ describe('TypeRef formatting & serialization', () => {
     expect(formatFunctionSignature(res, fn)).toBe('RES-01.readSample(node: ref(SCH-02)) -> ref(SCH-03)');
   });
 
-  it('validates schemaVersion and rejects malformed JSON', () => {
+  it('validates schemaVersion and rejects malformed or unsupported future JSON', () => {
     const sample = createSampleProject();
     const ok = validateProjectJson(JSON.parse(JSON.stringify(sample)));
     expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.project.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
+      expect(ok.migrated).toBe(false);
+    }
 
     expect(validateProjectJson(null).ok).toBe(false);
-    expect(validateProjectJson({ schemaVersion: 2, name: 'Bad' }).ok).toBe(false);
+    expect(validateProjectJson({ schemaVersion: 0, name: 'Bad' }).ok).toBe(false);
+    expect(validateProjectJson({ schemaVersion: 99, name: 'Future' }).ok).toBe(false);
     expect(validateProjectJson({ ...createBlankProject('X'), schemas: 'nope' }).ok).toBe(false);
   });
 
-  it('migrates legacy fixed-slot overview.stack into flexible overview.stackItems', () => {
+  it('migrates v1 fixed-slot overview.stack and overview.crossCutting into v2 flexible lists', () => {
     const blank = createBlankProject('Legacy');
     const legacyRaw = {
       ...blank,
+      schemaVersion: 1,
       overview: {
         summary: 'Old project',
         stack: {
@@ -99,18 +107,53 @@ describe('TypeRef formatting & serialization', () => {
           deployment: 'Fly.io',
         },
         nonNegotiables: [],
-        crossCutting: { auth: '', errorHandling: '', testing: '', security: '' },
+        crossCutting: {
+          auth: 'Use OIDC with @ROLE-01',
+          errorHandling: '',
+          testing: 'Vitest + Playwright',
+          security: 'TLS 1.3 everywhere',
+        },
         decisions: [],
       },
     };
     const res = validateProjectJson(legacyRaw);
     expect(res.ok).toBe(true);
     if (res.ok) {
+      expect(res.migrated).toBe(true);
+      expect(res.fromVersion).toBe(1);
+      expect(res.project.schemaVersion).toBe(2);
+      expect(res.project.overview.stack).toBeUndefined();
+      expect(res.project.overview.crossCutting).toBeUndefined();
       expect(res.project.overview.stackItems).toHaveLength(4);
       expect(res.project.overview.stackItems[0]).toMatchObject({ category: 'Frontend', name: 'Svelte' });
       expect(res.project.overview.stackItems[1]).toMatchObject({ category: 'Backend', name: 'Go' });
       expect(res.project.overview.stackItems[2]).toMatchObject({ category: 'Auth / Identity', name: 'OIDC' });
       expect(res.project.overview.stackItems[3]).toMatchObject({ category: 'Infrastructure / Deploy', name: 'Fly.io' });
+
+      expect(res.project.overview.crossCuttingItems).toHaveLength(3);
+      expect(res.project.overview.crossCuttingItems[0]).toMatchObject({
+        id: 'CCC-01',
+        category: 'Authentication & Authorization',
+        details: 'Use OIDC with @ROLE-01',
+      });
+      expect(res.project.overview.crossCuttingItems[1]).toMatchObject({
+        id: 'CCC-02',
+        category: 'Testing Strategy',
+        details: 'Vitest + Playwright',
+      });
+      expect(res.project.overview.crossCuttingItems[2]).toMatchObject({
+        id: 'CCC-03',
+        category: 'Security & Privacy',
+        details: 'TLS 1.3 everywhere',
+      });
+      expect(res.project.counters.STK).toBe(4);
+      expect(res.project.counters.CCC).toBe(3);
+
+      // Re-running migration on already-v2 project is a clean no-op
+      const secondPass = migrateProject(res.project);
+      expect(secondPass.migrated).toBe(false);
+      expect(secondPass.fromVersion).toBe(2);
+      expect(secondPass.toVersion).toBe(2);
     }
   });
 

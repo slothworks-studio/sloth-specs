@@ -15,7 +15,7 @@ Author data schemas, external resources, user roles, nested features & requireme
 
 - **Zero backend, zero accounts, zero telemetry.** Your specs live entirely in your browser (`IndexedDB`, with `localStorage` fallback) or in `.slothspecs.json` files on disk.
 - **Zero runtime CDN dependencies.** The standalone single-file build (`dist-singlefile/sloth-specs.html`) contains zero external `<script>`, `<link>`, or `@import` URLs.
-- **Browser origin note:** Browser storage is scoped per origin (`https://specs.slothworks.studio` and a local `file://` copy keep separate stores). Use **Export / Import `.slothspecs.json`** (legacy `.quickspecs.json` files also open) to back up or move specs across devices.
+- **Browser origin note:** Browser storage is scoped per origin (`https://specs.slothworks.studio` and a local `file://` copy keep separate stores). Use **Export / Import `.slothspecs.json`** (legacy `.quickspecs.json` and older `schemaVersion` files automatically migrate on open/import) to back up or move specs across devices.
 
 ---
 
@@ -24,7 +24,7 @@ Author data schemas, external resources, user roles, nested features & requireme
 - **Unified Traceability & `@ID` Engine:** Stable, never-reused IDs (`SCH-01`, `RES-01.fn`, `ROLE-01`, `FEAT-01`, `REQ-01.1`, `SHL-01`, `CMP-01`, `MOD-01`, `ADR-01`, `CLR-01`, `TOK-01`, `RULE-01`, `AST-01`) with inline `@` autocomplete, clickable badges, Quick Search (`Ctrl/Cmd+K`), and live **Used by** backlinks.
 - **Interactive System, Schema & Module Graphs:** Pan, zoom, auto-layout, filter by node type, inspect relationships (including `slot` embedding and 1-level sub-features), and jump directly to edit any node.
 - **Structured Specs Without Bloat:**
-  - **Overview:** Flexible bulleted tech stack, non-negotiables, cross-cutting concerns, and ADRs.
+  - **Overview:** Flexible bulleted tech stack and cross-cutting concerns, non-negotiables, and ADRs.
   - **Schemas:** Tabular `TypeRef` editor with `ref(SCH-XX)` (reference-only, never duplicated sub-objects).
   - **Resources & Roles:** External APIs/hardware/services with typed function inputs/returns, plus persona boundaries.
   - **Features & Requirements:** 3-pane editor with optional 1-level Sub-Features, Requirement tags/virtual groups, and `Group by Tag`.

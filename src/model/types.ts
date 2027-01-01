@@ -235,6 +235,41 @@ export interface StackEntry {
   name: string;
 }
 
+export type CrossCuttingCategory =
+  | 'Authentication & Authorization'
+  | 'Error Handling & Retry'
+  | 'Testing Strategy'
+  | 'Security & Privacy'
+  | 'Logging & Observability'
+  | 'Performance & Caching'
+  | 'Offline & Sync'
+  | 'Accessibility & i18n'
+  | 'Compliance & Audit'
+  | 'Other';
+
+export const CROSS_CUTTING_CATEGORIES: CrossCuttingCategory[] = [
+  'Authentication & Authorization',
+  'Error Handling & Retry',
+  'Testing Strategy',
+  'Security & Privacy',
+  'Logging & Observability',
+  'Performance & Caching',
+  'Offline & Sync',
+  'Accessibility & i18n',
+  'Compliance & Audit',
+  'Other',
+];
+
+export interface CrossCuttingEntry {
+  id: string;                  // 'CCC-01'
+  category: CrossCuttingCategory;
+  details: string;             // supports inline @ID mentions
+}
+
+export const MIN_SUPPORTED_SCHEMA_VERSION = 1 as const;
+export const CURRENT_SCHEMA_VERSION = 2 as const;
+export type SchemaVersion = typeof CURRENT_SCHEMA_VERSION;
+
 export interface ProjectOverview {
   summary: string;
   stackItems: StackEntry[];
@@ -247,7 +282,9 @@ export interface ProjectOverview {
     deployment: string;
   };
   nonNegotiables: string[];
-  crossCutting: {
+  crossCuttingItems: CrossCuttingEntry[];
+  /** @deprecated Legacy fixed-slot cross-cutting concerns retained for backwards-compatible JSON imports */
+  crossCutting?: {
     auth: string;
     errorHandling: string;
     testing: string;
@@ -355,7 +392,7 @@ export interface TerminologyEntry {
 }
 
 export interface SlothSpecsProject {
-  schemaVersion: 1;
+  schemaVersion: SchemaVersion;
   id: string;
   name: string;
   slug: string;

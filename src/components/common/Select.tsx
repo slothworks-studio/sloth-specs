@@ -112,15 +112,29 @@ export const Select: React.FC<SelectProps> = ({
     triggerRef.current?.focus();
   };
 
-  // Close on external scroll/resize so floating menu never detaches from trigger
+  // Reposition on external scroll/resize (close only if trigger scrolls out of viewport)
   useEffect(() => {
     if (!open) return;
+    const syncPosition = () => {
+      const el = triggerRef.current;
+      if (!el) {
+        closeMenu();
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > window.innerHeight) {
+        closeMenu();
+        return;
+      }
+      const next = computeCoords();
+      if (next) setCoords(next);
+    };
     const onResize = () => closeMenu();
     const onScroll = (e: Event) => {
       if (listRef.current && e.target instanceof Node && listRef.current.contains(e.target)) {
         return;
       }
-      closeMenu();
+      syncPosition();
     };
     window.addEventListener('resize', onResize);
     window.addEventListener('scroll', onScroll, true);
@@ -130,12 +144,19 @@ export const Select: React.FC<SelectProps> = ({
     };
   }, [open]);
 
-  // Keep active keyboard option scrolled into view
+  // Keep active keyboard option scrolled into view (strictly within the listbox, never scrolling ancestor containers)
   useEffect(() => {
     if (!open || activeIndex < 0 || !listRef.current) return;
-    const el = listRef.current.querySelector(`[data-option-idx="${activeIndex}"]`);
+    const list = listRef.current;
+    const el = list.querySelector(`[data-option-idx="${activeIndex}"]`);
     if (el instanceof HTMLElement) {
-      el.scrollIntoView({ block: 'nearest' });
+      const elTop = el.offsetTop;
+      const elBottom = elTop + el.offsetHeight;
+      if (elTop < list.scrollTop) {
+        list.scrollTop = elTop;
+      } else if (elBottom > list.scrollTop + list.clientHeight) {
+        list.scrollTop = elBottom - list.clientHeight;
+      }
     }
   }, [open, activeIndex]);
 
