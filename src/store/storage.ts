@@ -3,9 +3,10 @@ import { validateProjectJson } from '../model/ids';
 import { migrateProject } from '../model/migrations';
 
 const DB_NAME = 'sloth-specs-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_PROJECTS = 'projects';
 const STORE_META = 'meta';
+const STORE_FOLDER_HANDLES = 'folderHandles';
 const LS_PROJECTS_KEY = 'sloth-specs:projects:v1';
 const LS_META_KEY = 'sloth-specs:meta:v1';
 const LS_PROBE_KEY = '__sloth_specs_probe';
@@ -19,10 +20,18 @@ type BackendKind = 'indexeddb' | 'localstorage' | 'memory';
 
 const memoryProjects = new Map<string, SlothSpecsProject>();
 const memoryMeta = new Map<string, string>();
+const memoryFolderHandles = new Map<string, StoredFolderRecord>();
 let resolvedBackend: BackendKind | null = null;
 let dbPromise: Promise<IDBDatabase> | null = null;
 let migrationPromise: Promise<void> | null = null;
 let persistRequested = false;
+
+export interface StoredFolderRecord {
+  projectId: string;
+  folderName: string;
+  handle: unknown;
+  updatedAt: string;
+}
 
 export function __resetStorageForTesting(): void {
   resolvedBackend = null;
@@ -31,6 +40,7 @@ export function __resetStorageForTesting(): void {
   persistRequested = false;
   memoryProjects.clear();
   memoryMeta.clear();
+  memoryFolderHandles.clear();
 }
 
 function requestStoragePersistenceOnce(): void {
@@ -57,6 +67,9 @@ function openIdb(name = DB_NAME, version = DB_VERSION): Promise<IDBDatabase> {
         }
         if (!db.objectStoreNames.contains(STORE_META)) {
           db.createObjectStore(STORE_META, { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains(STORE_FOLDER_HANDLES)) {
+          db.createObjectStore(STORE_FOLDER_HANDLES, { keyPath: 'projectId' });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -337,6 +350,7 @@ export async function saveProject(project: SlothSpecsProject): Promise<void> {
 }
 
 export async function deleteProjectById(projectId: string): Promise<void> {
+  await deleteFolderHandle(projectId).catch(() => {});
   const backend = await detectBackend();
   if (backend === 'indexeddb') {
     const db = await openIdb();
@@ -397,6 +411,77 @@ export async function setMeta(key: string, value: string): Promise<void> {
     return;
   }
   memoryMeta.set(key, value);
+}
+
+export async function saveFolderHandle(
+  projectId: string,
+  folderName: string,
+  handle: unknown,
+): Promise<void> {
+  const record: StoredFolderRecord = {
+    projectId,
+    folderName,
+    handle,
+    updatedAt: new Date().toISOString(),
+  };
+  const backend = await detectBackend();
+  if (backend === 'indexeddb') {
+    try {
+      const db = await openIdb();
+      if (db.objectStoreNames.contains(STORE_FOLDER_HANDLES)) {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE_FOLDER_HANDLES, 'readwrite');
+          tx.objectStore(STORE_FOLDER_HANDLES).put(record);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+        return;
+      }
+    } catch {
+      // Fall back to memory map if browser cannot clone handle
+    }
+  }
+  memoryFolderHandles.set(projectId, record);
+}
+
+export async function getFolderHandle(projectId: string): Promise<StoredFolderRecord | null> {
+  const backend = await detectBackend();
+  if (backend === 'indexeddb') {
+    try {
+      const db = await openIdb();
+      if (db.objectStoreNames.contains(STORE_FOLDER_HANDLES)) {
+        return await new Promise<StoredFolderRecord | null>((resolve, reject) => {
+          const tx = db.transaction(STORE_FOLDER_HANDLES, 'readonly');
+          const req = tx.objectStore(STORE_FOLDER_HANDLES).get(projectId);
+          req.onsuccess = () => resolve((req.result as StoredFolderRecord | undefined) ?? null);
+          req.onerror = () => reject(req.error);
+        });
+      }
+    } catch {
+      // Fall back to memory map
+    }
+  }
+  return memoryFolderHandles.get(projectId) ?? null;
+}
+
+export async function deleteFolderHandle(projectId: string): Promise<void> {
+  memoryFolderHandles.delete(projectId);
+  const backend = await detectBackend();
+  if (backend === 'indexeddb') {
+    try {
+      const db = await openIdb();
+      if (db.objectStoreNames.contains(STORE_FOLDER_HANDLES)) {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE_FOLDER_HANDLES, 'readwrite');
+          tx.objectStore(STORE_FOLDER_HANDLES).delete(projectId);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
 }
 
 export interface FilePickerHandle {

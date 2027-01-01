@@ -29,14 +29,29 @@ import {
   generateDesignSystemCss,
 } from './designSystem';
 
+import { buildEntityDeepLink, normalizeSpecAppUrl } from '../model/deepLinks';
+
+export const SLOTH_SPECS_START = '<!-- sloth-specs:start -->';
+export const SLOTH_SPECS_END = '<!-- sloth-specs:end -->';
+
 export interface ExportFile {
   path: string;
   content: string;
-  kind: 'markdown' | 'svg' | 'binary';
+  kind: 'markdown' | 'svg' | 'binary' | 'json';
   dataUrl?: string;
 }
 
-function featureFilename(id: string, title: string): string {
+export interface WikiExportOptions {
+  standalone?: boolean;
+  includeCanonicalJson?: boolean;
+  baseUrl?: string;
+}
+
+export function featureFilename(id: string, title: string): string {
+  return `${id}-${slugify(title)}.md`;
+}
+
+export function pageFilename(id: string, title: string): string {
   return `${id}-${slugify(title)}.md`;
 }
 
@@ -61,11 +76,13 @@ function formatActionSummary(action?: BlockAction): string {
 function resolveMentionsToWikiLinks(
   text: string,
   project: SlothSpecsProject,
-  fromSubdir: boolean,
+  fromSubdir: boolean | 'features' | 'pages',
 ): string {
   if (!text) return '';
-  const prefix = fromSubdir ? '../' : './';
+  const subdir = fromSubdir === true ? 'features' : fromSubdir === false ? null : fromSubdir;
+  const prefix = subdir ? '../' : './';
   const featMap = new Map(project.features.map((f) => [f.id, f]));
+  const pageMap = new Map((project.pages ?? []).map((p) => [p.id, p]));
   return text.replace(new RegExp(MENTION_REGEX.source, 'g'), (_full, id: string) => {
     const anchor = id.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     if (id.startsWith('SCH-')) return `[\`${id}\`](${prefix}data-model.md#${anchor})`;
@@ -77,9 +94,10 @@ function resolveMentionsToWikiLinks(
     if (id.startsWith('FEAT-')) {
       const f = featMap.get(id);
       if (f) {
-        const target = fromSubdir
-          ? `./${featureFilename(f.id, f.title)}`
-          : `./features/${featureFilename(f.id, f.title)}`;
+        const target =
+          subdir === 'features'
+            ? `./${featureFilename(f.id, f.title)}`
+            : `${prefix}features/${featureFilename(f.id, f.title)}`;
         return `[\`${id}\`](${target})`;
       }
       return `\`${id}\``;
@@ -88,12 +106,27 @@ function resolveMentionsToWikiLinks(
       const m = /^REQ-(\d+)\./.exec(id);
       const feat = m ? featMap.get(`FEAT-${m[1]}`) : undefined;
       if (feat) {
-        const target = fromSubdir
-          ? `./${featureFilename(feat.id, feat.title)}#${anchor}`
-          : `./features/${featureFilename(feat.id, feat.title)}#${anchor}`;
+        const target =
+          subdir === 'features'
+            ? `./${featureFilename(feat.id, feat.title)}#${anchor}`
+            : `${prefix}features/${featureFilename(feat.id, feat.title)}#${anchor}`;
         return `[\`${id}\`](${target})`;
       }
       return `\`${id}\``;
+    }
+    if (id.startsWith('DOC-')) {
+      const p = pageMap.get(id);
+      if (p) {
+        const target =
+          subdir === 'pages'
+            ? `./${pageFilename(p.id, p.title || p.id)}`
+            : `${prefix}pages/${pageFilename(p.id, p.title || p.id)}`;
+        return `[\`${id}\`](${target})`;
+      }
+      return `\`${id}\``;
+    }
+    if (id.startsWith('SCR-')) {
+      return `[\`${id}\`](${prefix}scripts.md#${anchor})`;
     }
     if (id.startsWith('SHL-') || id.startsWith('CMP-')) {
       return `[\`${id}\`](${prefix}ui-ux.md#${anchor})`;
@@ -147,32 +180,167 @@ function buildTerminologyMd(project: SlothSpecsProject): string {
   return [`# ${project.name} — Terminology`, '', body, ''].join('\n');
 }
 
-function buildAgentsMd(project: SlothSpecsProject): string {
+function buildScriptsMd(project: SlothSpecsProject): string {
+  const scripts = project.scripts ?? [];
+  const body =
+    scripts.length > 0
+      ? scripts
+          .map((s) => {
+            const lines: string[] = [
+              `## ${s.id}: ${s.name || 'Untitled Script'}`,
+              s.usage.trim() ? `- **Usage:** ${s.usage.trim()}` : '',
+              '',
+              '```sh',
+              s.command.trim() || '# (command not set)',
+              '```',
+            ];
+            if (s.parameters && s.parameters.trim()) {
+              lines.push('', '**Parameters / Options**', '', '```text', s.parameters.trim(), '```');
+            }
+            if (s.notes.trim()) {
+              lines.push('', resolveMentionsToWikiLinks(s.notes, project, false));
+            }
+            return lines.filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n');
+          })
+          .join('\n\n')
+      : '_No scripts or utilities documented yet._';
+
+  return [`# ${project.name} — Scripts & Utilities`, '', body, ''].join('\n');
+}
+
+function buildPageMd(project: SlothSpecsProject, pageId: string): string {
+  const page = (project.pages ?? []).find((p) => p.id === pageId)!;
+  const lines: string[] = [
+    `# ${page.id}: ${page.title || 'Untitled Page'}`,
+    '',
+    page.summary.trim() ? `> ${resolveMentionsToWikiLinks(page.summary.trim(), project, 'pages')}` : '',
+    '',
+    resolveMentionsToWikiLinks(page.content || '_No content yet._', project, 'pages'),
+    '',
+  ];
+  return lines.filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n');
+}
+
+export function buildAgentsMd(
+  project: SlothSpecsProject,
+  options?: { standalone?: boolean; baseUrl?: string },
+): string {
+  const standalone = options?.standalone === true;
+  const baseUrl = normalizeSpecAppUrl(options?.baseUrl ?? project.specAppUrl);
+  const exampleReq =
+    project.features.flatMap((f) => f.requirements)[0]?.id ??
+    project.features[0]?.id ??
+    'REQ-01.1';
+  const exampleLink = buildEntityDeepLink(project.slug || 'project', exampleReq, baseUrl);
+
   const featLines = project.features
     .map((f) => `- [${f.id} — ${f.title}](docs/features/${featureFilename(f.id, f.title)}) (\`${f.priority}\`)`)
     .join('\n');
+  const scriptLines = (project.scripts ?? [])
+    .map((s) => `- [\`${s.id}\` — ${s.name || 'Untitled Script'}](docs/scripts.md#${s.id.toLowerCase()})${s.usage.trim() ? ` — ${s.usage.trim()}` : ''}${s.command.trim() ? ` (\`${s.command.trim()}\`)` : ''}`)
+    .join('\n');
+  const pageLines = (project.pages ?? [])
+    .map((p) => `- [${p.id} — ${p.title || 'Untitled Page'}](docs/pages/${pageFilename(p.id, p.title || p.id)})${p.summary.trim() ? ` — ${p.summary.trim()}` : ''}`)
+    .join('\n');
 
-  return [
+  const lines: string[] = [
+    ...(standalone ? [] : [SLOTH_SPECS_START]),
     `# ${project.name} — Agent Instructions`,
     '',
     '## Source of Truth',
     '- Read [docs/architecture.md](docs/architecture.md) first as the authoritative architecture, module boundary, and decision record.',
     '- Read [docs/terminology.md](docs/terminology.md) for project-specific terminology and definitions.',
+    '- Read [docs/scripts.md](docs/scripts.md) for project utility scripts, dev commands, and deployment steps.',
     '- Follow [docs/data-model.md](docs/data-model.md) for all data shapes (`ref(SCH-XX)` — never duplicate embedded schemas).',
     '- Follow [docs/resources.md](docs/resources.md) for typed external API/sensor/service contracts.',
     '- Follow [docs/ui-ux.md](docs/ui-ux.md) and `docs/wireframes/*.svg` for coarse shell layouts and click-through navigation.',
     '- Follow [docs/design-system.md](docs/design-system.md) for color palette, custom tokens, design rules, and `docs/assets/*` reference mockups.',
     '- Check [docs/traceability.md](docs/traceability.md) to verify every feature, schema, resource, role, component, and module aligns.',
+    ...(standalone
+      ? []
+      : [
+          '- Structured canonical spec: [`docs/sloth-specs.json`](docs/sloth-specs.json).',
+        ]),
     '',
+    ...(standalone
+      ? []
+      : [
+          '## Working with Sloth Specs',
+          '- **`docs/sloth-specs.json` is the canonical editable spec.** When requirements, schemas, scripts, pages, or ADRs change during development, edit `docs/sloth-specs.json` directly (preserve stable IDs and increment `counters.<PREFIX>` when adding new items; never reuse deleted IDs).',
+          '- **Do not hand-edit generated views** (`docs/wireframes/*.svg`, `docs/traceability.md`, or Mermaid diagrams in `docs/*.md`). Sloth Specs reloads `docs/sloth-specs.json` and regenerates changed docs automatically.',
+          `- **Always deep-link IDs in conversation:** When discussing requirements, rules, schemas, scripts, or ADRs — especially when flagging a contradiction or asking for a decision — format IDs as clickable links using \`${baseUrl}/#p=${project.slug || 'project'}&id=<ID>\` (e.g., [\`${exampleReq}\`](${exampleLink})).`,
+          '- **Keep scripts up to date:** Whenever you add or modify helper scripts, build commands, CI jobs, or deploy commands, update the `scripts` array in `docs/sloth-specs.json` (`SCR-XX`, free-text `usage`).',
+          '- **Do not edit outside the `sloth-specs` markers** when updating generated sections; custom project rules outside the markers are preserved.',
+          '',
+        ]),
     '## Execution Guidelines',
     '1. Build in **vertical slices**, implementing one Feature (`FEAT-XX`) end-to-end at a time with tests.',
     '2. Keep stable IDs (`SCH-XX`, `RES-XX`, `ROLE-XX`, `FEAT-XX`, `REQ-XX.Y`, `SHL-XX`, `CMP-XX`, `MOD-XX`, `ADR-XX`) referenced in code comments or commit notes where helpful.',
     '3. Respect each module\'s **"Does NOT own"** boundary in [docs/modules.md](docs/modules.md).',
+    ...(standalone
+      ? ['4. Keep [docs/scripts.md](docs/scripts.md) updated whenever helper scripts, test commands, or deploy steps change.']
+      : []),
+    '',
+    '## Scripts & Utilities',
+    scriptLines || '- (No scripts documented yet.)',
     '',
     '## Feature Specs',
     featLines || '- (No features defined yet.)',
     '',
-  ].join('\n');
+    '## Additional Details',
+    pageLines || '- (No additional pages defined yet.)',
+    ...(standalone ? [''] : ['', SLOTH_SPECS_END, '']),
+  ];
+
+  return lines.join('\n');
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const MANAGED_BLOCK_RE = new RegExp(
+  `${escapeRegExp(SLOTH_SPECS_START)}[\\s\\S]*?${escapeRegExp(SLOTH_SPECS_END)}`,
+);
+
+/**
+ * Merges a generated managed AGENTS.md block into an existing file without wiping
+ * user-authored rules outside the sloth-specs markers.
+ */
+export function mergeManagedAgentsMd(
+  existingContent: string | null | undefined,
+  managedAgentsMd: string,
+): string {
+  const managed = managedAgentsMd.trim();
+  if (!existingContent || !existingContent.trim()) {
+    return `${managed}\n`;
+  }
+  if (MANAGED_BLOCK_RE.test(existingContent)) {
+    return `${existingContent.replace(MANAGED_BLOCK_RE, managed).replace(/\s+$/, '')}\n`;
+  }
+  return `${existingContent.replace(/\s+$/, '')}\n\n${managed}\n`;
+}
+
+/**
+ * Replaces the managed sloth-specs block (or full generated AGENTS.md) with a
+ * standalone version that drops all sloth-specs references while keeping user rules.
+ */
+export function ejectAgentsMdContent(
+  existingContent: string | null | undefined,
+  project: SlothSpecsProject,
+): string {
+  const standaloneBlock = buildAgentsMd(project, { standalone: true }).trim();
+  if (!existingContent || !existingContent.trim()) {
+    return `${standaloneBlock}\n`;
+  }
+  if (MANAGED_BLOCK_RE.test(existingContent)) {
+    return `${existingContent.replace(MANAGED_BLOCK_RE, standaloneBlock).replace(/\s+$/, '')}\n`;
+  }
+  // If no markers exist, only overwrite if the file clearly starts with our generated heading
+  if (existingContent.trimStart().startsWith(`# ${project.name} — Agent Instructions`)) {
+    return `${standaloneBlock}\n`;
+  }
+  return `${existingContent.replace(/\s+$/, '')}\n\n${standaloneBlock}\n`;
 }
 
 function buildArchitectureMd(project: SlothSpecsProject): string {
@@ -293,6 +461,7 @@ function buildArchitectureMd(project: SlothSpecsProject): string {
     '',
     '## Wiki Index',
     '- [terminology.md](./terminology.md) — Domain terms & definitions',
+    '- [scripts.md](./scripts.md) — Project scripts, utilities & common commands',
     '- [data-model.md](./data-model.md) — Schemas & ER diagram',
     '- [resources.md](./resources.md) — External APIs, sensors, services & typed functions',
     '- [roles.md](./roles.md) — User roles & personas',
@@ -300,6 +469,9 @@ function buildArchitectureMd(project: SlothSpecsProject): string {
     '- [ui-ux.md](./ui-ux.md) — Shells, components, nav flowchart & wireframe SVGs',
     '- [design-system.md](./design-system.md) — Palette, custom tokens, CSS variables, rules & assets',
     '- [traceability.md](./traceability.md) — Traceability matrix & Health Audit',
+    ...(project.pages ?? []).map(
+      (p) => `- [pages/${pageFilename(p.id, p.title || p.id)}](./pages/${pageFilename(p.id, p.title || p.id)}) — ${p.title || p.id}`,
+    ),
     '',
     '## Recommended Feature Build Order',
     buildOrder,
@@ -830,11 +1002,20 @@ function buildTraceabilityMd(project: SlothSpecsProject): string {
   ].join('\n');
 }
 
-export function generateWikiFiles(project: SlothSpecsProject): ExportFile[] {
+export function generateWikiFiles(
+  project: SlothSpecsProject,
+  options?: WikiExportOptions,
+): ExportFile[] {
+  const standalone = options?.standalone === true;
+  const includeCanonicalJson =
+    options?.includeCanonicalJson !== undefined ? options.includeCanonicalJson : !standalone;
+  const baseUrl = normalizeSpecAppUrl(options?.baseUrl ?? project.specAppUrl);
+
   const files: ExportFile[] = [
-    { path: 'AGENTS.md', content: buildAgentsMd(project), kind: 'markdown' },
+    { path: 'AGENTS.md', content: buildAgentsMd(project, { standalone, baseUrl }), kind: 'markdown' },
     { path: 'docs/architecture.md', content: buildArchitectureMd(project), kind: 'markdown' },
     { path: 'docs/terminology.md', content: buildTerminologyMd(project), kind: 'markdown' },
+    { path: 'docs/scripts.md', content: buildScriptsMd(project), kind: 'markdown' },
     { path: 'docs/data-model.md', content: buildDataModelMd(project), kind: 'markdown' },
     { path: 'docs/resources.md', content: buildResourcesMd(project), kind: 'markdown' },
     { path: 'docs/roles.md', content: buildRolesMd(project), kind: 'markdown' },
@@ -842,6 +1023,14 @@ export function generateWikiFiles(project: SlothSpecsProject): ExportFile[] {
     { path: 'docs/ui-ux.md', content: buildUiUxMd(project, true), kind: 'markdown' },
     { path: 'docs/design-system.md', content: buildDesignSystemMd(project, true), kind: 'markdown' },
   ];
+
+  for (const page of project.pages ?? []) {
+    files.push({
+      path: `docs/pages/${pageFilename(page.id, page.title || page.id)}`,
+      content: buildPageMd(project, page.id),
+      kind: 'markdown',
+    });
+  }
 
   for (const feat of project.features) {
     files.push({
@@ -918,6 +1107,14 @@ export function generateWikiFiles(project: SlothSpecsProject): ExportFile[] {
     kind: 'markdown',
   });
 
+  if (includeCanonicalJson) {
+    files.push({
+      path: 'docs/sloth-specs.json',
+      content: `${JSON.stringify(project, null, 2)}\n`,
+      kind: 'json',
+    });
+  }
+
   return files;
 }
 
@@ -930,10 +1127,12 @@ export function generateSingleFileMarkdown(project: SlothSpecsProject): string {
     '## Table of Contents',
     '- [Architecture](#architecture)',
     '- [Terminology](#terminology)',
+    '- [Scripts & Utilities](#scripts--utilities)',
     '- [Data Model](#data-model)',
     '- [Resources & Interfaces](#resources--interfaces)',
     '- [Roles & Personas](#roles--personas)',
     '- [Features & Requirements](#features--requirements)',
+    '- [Additional Pages](#additional-pages)',
     '- [UI / UX & Wireframes](#ui--ux--wireframes)',
     '- [Design System & Style Guide](#design-system--style-guide)',
     '- [Deployable Modules](#deployable-modules)',
@@ -945,6 +1144,9 @@ export function generateSingleFileMarkdown(project: SlothSpecsProject): string {
     '---',
     '',
     buildTerminologyMd(project).replace(/^# .+\n/, '## Terminology\n'),
+    '---',
+    '',
+    buildScriptsMd(project).replace(/^# .+\n/, '## Scripts & Utilities\n'),
     '---',
     '',
     buildDataModelMd(project).replace(/^# .+\n/, '## Data Model\n'),
@@ -966,6 +1168,16 @@ export function generateSingleFileMarkdown(project: SlothSpecsProject): string {
     '',
     '---',
     '',
+    '## Additional Pages',
+    '',
+    (project.pages ?? []).length > 0
+      ? (project.pages ?? [])
+          .map((p) => buildPageMd(project, p.id).replace(/^# /, '### '))
+          .join('\n\n')
+      : '_No additional pages defined yet._',
+    '',
+    '---',
+    '',
     buildUiUxMd(project, false).replace(/^# .+\n/, '## UI / UX & Wireframes\n'),
     '---',
     '',
@@ -980,8 +1192,8 @@ export function generateSingleFileMarkdown(project: SlothSpecsProject): string {
   return parts.join('\n');
 }
 
-function populateZip(zip: JSZip, project: SlothSpecsProject): void {
-  for (const file of generateWikiFiles(project)) {
+function populateZip(zip: JSZip, project: SlothSpecsProject, options?: WikiExportOptions): void {
+  for (const file of generateWikiFiles(project, options)) {
     if (file.kind === 'binary' && file.dataUrl) {
       zip.file(file.path, dataUrlToBytes(file.dataUrl));
     } else {
@@ -990,14 +1202,20 @@ function populateZip(zip: JSZip, project: SlothSpecsProject): void {
   }
 }
 
-export async function buildWikiZipUint8Array(project: SlothSpecsProject): Promise<Uint8Array> {
+export async function buildWikiZipUint8Array(
+  project: SlothSpecsProject,
+  options?: WikiExportOptions,
+): Promise<Uint8Array> {
   const zip = new JSZip();
-  populateZip(zip, project);
+  populateZip(zip, project, options);
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
-export async function buildWikiZipBlob(project: SlothSpecsProject): Promise<Blob> {
+export async function buildWikiZipBlob(
+  project: SlothSpecsProject,
+  options?: WikiExportOptions,
+): Promise<Blob> {
   const zip = new JSZip();
-  populateZip(zip, project);
+  populateZip(zip, project, options);
   return zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
 }

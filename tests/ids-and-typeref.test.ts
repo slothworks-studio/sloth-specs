@@ -73,8 +73,8 @@ describe('TypeRef formatting & serialization', () => {
   it('formats resource function signatures including ref types', () => {
     const sample = createSampleProject();
     const res = sample.resources[0];
-    const fn = res.functions[1];
-    expect(formatFunctionSignature(res, fn)).toBe('RES-01.readSample(node: ref(SCH-02)) -> ref(SCH-03)');
+    const fn = res.functions[0];
+    expect(formatFunctionSignature(res, fn)).toBe('RES-01.applyInput(state: ref(SCH-01), input: ref(SCH-03)) -> ref(SCH-01)');
   });
 
   it('validates schemaVersion and rejects malformed or unsupported future JSON', () => {
@@ -121,7 +121,9 @@ describe('TypeRef formatting & serialization', () => {
     if (res.ok) {
       expect(res.migrated).toBe(true);
       expect(res.fromVersion).toBe(1);
-      expect(res.project.schemaVersion).toBe(2);
+      expect(res.project.schemaVersion).toBe(3);
+      expect(res.project.pages).toEqual([]);
+      expect(res.project.scripts).toEqual([]);
       expect(res.project.overview.stack).toBeUndefined();
       expect(res.project.overview.crossCutting).toBeUndefined();
       expect(res.project.overview.stackItems).toHaveLength(4);
@@ -149,11 +151,11 @@ describe('TypeRef formatting & serialization', () => {
       expect(res.project.counters.STK).toBe(4);
       expect(res.project.counters.CCC).toBe(3);
 
-      // Re-running migration on already-v2 project is a clean no-op
+      // Re-running migration on already-v3 project is a clean no-op
       const secondPass = migrateProject(res.project);
       expect(secondPass.migrated).toBe(false);
-      expect(secondPass.fromVersion).toBe(2);
-      expect(secondPass.toVersion).toBe(2);
+      expect(secondPass.fromVersion).toBe(3);
+      expect(secondPass.toVersion).toBe(3);
     }
   });
 

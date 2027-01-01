@@ -6,11 +6,13 @@ import {
   Cpu,
   Database,
   Download,
+  Files,
   FileText,
   Layers,
   ListChecks,
   Network,
   Palette,
+  Terminal,
   Users,
   X,
 } from 'lucide-react';
@@ -44,6 +46,8 @@ export const NavRail: React.FC<NavRailProps> = ({ mobileOpen, onCloseMobile }) =
   }> = [
     { id: 'overview', label: 'Overview', icon: FileText },
     { id: 'terminology', label: 'Terminology', icon: BookOpen, badge: (project.terminology ?? []).length },
+    { id: 'pages', label: 'Pages', icon: Files, badge: (project.pages ?? []).length },
+    { id: 'scripts', label: 'Scripts', icon: Terminal, badge: (project.scripts ?? []).length },
     { id: 'graph', label: 'System Graph', icon: Network, badge: traceIndex.totalEntities },
     { id: 'schemas', label: 'Schemas', icon: Database, badge: project.schemas.length },
     { id: 'resources', label: 'Resources', icon: Cpu, badge: project.resources.length },
@@ -151,7 +155,7 @@ export const NavRail: React.FC<NavRailProps> = ({ mobileOpen, onCloseMobile }) =
         <div className="p-3 border-t qs-border-subtle text-[10px] font-mono qs-muted space-y-0.5">
           {activeProject ? (
             <>
-              <div>v1 schema • offline-ready</div>
+              <div>v{project.schemaVersion} schema • offline-ready</div>
               <div>{traceIndex.totalEntities} entities • {traceIndex.totalLinks} links</div>
             </>
           ) : (

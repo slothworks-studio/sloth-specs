@@ -34,7 +34,7 @@ Browsers isolate storage by exact origin (`scheme + host + port`). That means:
 ### Moving & Backing Up Projects
 - **Export JSON / Import JSON:** Download or import `<slug>.slothspecs.json` files from the Top Bar. Legacy `.quickspecs.json` files are also supported automatically.
 - **Open / Save Local File (Chromium):** On HTTPS or `localhost`, Chromium's File System Access API lets you overwrite a `.slothspecs.json` file directly.
-- **Delete Everything Cleanly:** You can delete specs down to zero from the Project Switcher dropdown in the Top Bar. From the empty screen you can create a blank spec, load the **FieldNote Sensor Hub** sample project, or import a JSON file.
+- **Delete Everything Cleanly:** You can delete specs down to zero from the Project Switcher dropdown in the Top Bar. From the empty screen you can create a blank spec, load the **RustCalc** sample project (a Rust + `egui` desktop calculator), open a linked repo folder, or import a JSON file.
 
 > Tip: If you previously used an older build under `quick-specs-db` on the same origin, Sloth Specs automatically copies your existing projects and theme preference into `sloth-specs-db` once on startup.
 
@@ -59,6 +59,10 @@ Every item receives a permanent, monotonically increasing ID that never changes 
 | `TOK-NN` | Design Token | `TOK-01` |
 | `RULE-NN` | Design Rule | `RULE-01` |
 | `AST-NN` | Reference Mockup Asset | `AST-01` |
+| `DOC-NN` | Additional Doc Page | `DOC-01` |
+| `SCR-NN` | Script / Utility Entry | `SCR-01` |
+
+- Deep links use `#p=<project-slug>&id=<ENTITY-ID>` (e.g. `https://specs.slothworks.studio/#p=rustcalc&id=REQ-01.2`), jumping straight to the project, view, and item inside an already-open tab via `BroadcastChannel` + PWA `launch_handler`. Click the link button on any card/header (or Top Bar) to copy a deep link back into chat.
 
 - Type `@` inside supported text fields (descriptions, requirements, ADRs, design rules) to pick an entity from the fuzzy autocomplete popover.
 - Every reference—whether typed as `@ID` or chosen in a link picker—feeds the live **Used by** backlinks panel, the System Graph, and Health audits.
@@ -77,6 +81,14 @@ Every item receives a permanent, monotonically increasing ID that never changes 
 ### Terminology
 - Standalone two-column **Term / Meaning** table for project vocabulary and acronyms. Click any row to edit in the side drawer, or drag handles to reorder.
 - Terms are intentionally **not linked or cross-referenced** elsewhere (not indexed in `@ID` mentions, graphs, or Health audits) and export cleanly to `docs/terminology.md`.
+
+### Pages (`DOC-XX`)
+- Catch-all Markdown documentation pages for runbooks, shortcut tables, formatting rules, or extra context you want agents to read.
+- Supports `@ID` mentions, drag-and-drop reorder, deep links, and exports to `docs/pages/DOC-XX-<slug>.md` with automatic links under **Additional Details** in `AGENTS.md`.
+
+### Scripts (`SCR-XX`)
+- Free-form cheat sheet of project scripts, dev servers, tests, CI, and deployment commands — intentionally **no dropdowns or enums** for usage.
+- Includes a prominent monospace command bar with a 1-click **Copy** button, optional parameters/flags, Markdown notes (`@ID`-enabled), search filter, and drag-and-drop reorder. Exports to `docs/scripts.md` and summarizes in `AGENTS.md`.
 
 ### System Graph
 - Interactive pan, zoom, drag, and auto-layout graph showing how entities connect across the whole system.
@@ -136,11 +148,20 @@ Evaluates **7 automated audit rules** continuously:
 
 Use **Jump to fix** to open the exact item and inspect the filterable Traceability Matrix table.
 
-### Export Studio
-Generates 100% client-side exports with live preview:
+### Export Studio, Repo Folder Sync & Eject
+Generates 100% client-side exports with **interactive rendered Preview mode** by default (`Preview` / `Raw` toggle):
+- **Navigate the full doc set:** Click links inside rendered `AGENTS.md` or any `docs/*.md` page to jump between docs, view inline wireframe/graph SVGs and assets, scroll to `#anchor` sections, and use **Back / Forward / Home** buttons plus the grouped sidebar filter.
+- **Deep-Link Base URL:** Customize the base URL (default `https://specs.slothworks.studio`) embedded in `AGENTS.md` deep-link instructions if you self-host.
+- **Optional Repo Folder Sync (Chromium):** Click **Link Repo Folder** in the Top Bar or Export Studio to bind a project directly to a local Git repository folder:
+  - Writes canonical `docs/sloth-specs.json` alongside generated `docs/**` files and merges only inside `<!-- sloth-specs:start --> ... <!-- sloth-specs:end -->` in `AGENTS.md` (preserving your custom repo rules outside the markers).
+  - Diff-only writes avoid unnecessary `git diff` churn and prune stale renamed files inside `docs/features/`, `docs/pages/`, and `docs/wireframes/`.
+  - Auto-detects edits made by local agents (or after `git pull`), self-heals lagging `counters`, reloads into the app, and refreshes changed docs/graphs automatically.
+- **Eject Sloth Specs:** One-time confirmation dialog (folder mode or standalone ZIP mode) that removes `docs/sloth-specs.json`, strips Sloth Specs markers/JSON/deep-link rules from `AGENTS.md`, and preserves all features, requirements, scripts, pages, wireframes, assets, and custom `AGENTS.md` rules.
 - **Wiki ZIP Bundle (`<slug>-specs.zip`):**
-  - `AGENTS.md` (entry point for AI coding agents)
-  - `docs/architecture.md`, `terminology.md`, `data-model.md`, `resources.md`, `roles.md`, `modules.md`, `ui-ux.md`, `design-system.md`, `traceability.md`
+  - `AGENTS.md` (entry point for AI coding agents, fenced with managed markers)
+  - `docs/sloth-specs.json` (canonical editable JSON spec; omitted when ejected)
+  - `docs/architecture.md`, `terminology.md`, `scripts.md`, `data-model.md`, `resources.md`, `roles.md`, `modules.md`, `ui-ux.md`, `design-system.md`, `traceability.md`
+  - `docs/pages/DOC-XX-<slug>.md` (additional catch-all documentation pages)
   - `docs/features/FEAT-XX-<slug>.md` (with parent/sub-feature links and tag subheadings)
   - `docs/wireframes/*.svg` (deterministic Shell, Component, `architecture-modules.svg`, `data-model-er.svg`, and `system-overview.svg`)
   - `docs/assets/AST-XX-<slug>.<ext>` (clean UTF-8 SVG or binary image files — no base64 dumped into Markdown)

@@ -4,6 +4,7 @@ import { useProjectStore } from '../store/ProjectStoreContext';
 import type { FeatureDef } from '../model/types';
 import { nextId, nextReqId } from '../model/ids';
 import { EntityBadge } from '../components/common/EntityBadge';
+import { CopyLinkButton } from '../components/common/CopyLinkButton';
 import { MentionTextarea } from '../components/common/MentionInput';
 import { MarkdownText } from '../components/common/MarkdownText';
 import { MultiLinkPicker, type LinkOption } from '../components/common/MultiLinkPicker';
@@ -321,6 +322,7 @@ export const FeaturesView: React.FC = () => {
         role="button"
         tabIndex={0}
         data-req-row={req.id}
+        data-entity-target={req.id}
         onClick={() => {
           setDescDrawerOpen(false);
           setSelectedId('highlightReqId', req.id);
@@ -492,6 +494,7 @@ export const FeaturesView: React.FC = () => {
                   className="qs-input text-base font-semibold flex-1 min-w-[180px] max-w-md"
                 />
                 <EntityBadge id={selected.id} idOnly size="sm" />
+                <CopyLinkButton entityId={selected.id} />
                 <Select
                   ariaLabel="Feature priority"
                   size="xs"
@@ -765,6 +768,7 @@ export const FeaturesView: React.FC = () => {
               <EntityBadge id={selectedReq.id} idOnly />
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              <CopyLinkButton entityId={selectedReq.id} />
               <button
                 type="button"
                 onClick={() => deleteRequirement(selectedReq.id)}

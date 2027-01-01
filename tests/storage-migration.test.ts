@@ -135,23 +135,25 @@ describe('Storage backend & legacy quick-specs migration', () => {
     const firstOpen = await loadAllProjectsWithMigrationInfo();
     expect(firstOpen.migratedCount).toBe(1);
     expect(firstOpen.projects).toHaveLength(1);
-    expect(firstOpen.projects[0].schemaVersion).toBe(2);
+    expect(firstOpen.projects[0].schemaVersion).toBe(3);
+    expect(firstOpen.projects[0].pages).toEqual([]);
+    expect(firstOpen.projects[0].scripts).toEqual([]);
     expect(firstOpen.projects[0].overview.crossCuttingItems).toHaveLength(3);
     expect(firstOpen.projects[0].overview.crossCuttingItems[0]).toMatchObject({
       category: 'Authentication & Authorization',
       details: 'JWT auth',
     });
 
-    // Confirm upgraded v2 project was persisted back to storage
+    // Confirm upgraded v3 project was persisted back to storage
     const storedRaw = JSON.parse(fakeLs.getItem('sloth-specs:projects:v1') ?? '[]') as Array<
       Record<string, unknown>
     >;
-    expect(storedRaw[0].schemaVersion).toBe(2);
+    expect(storedRaw[0].schemaVersion).toBe(3);
     expect((storedRaw[0].overview as Record<string, unknown>).crossCutting).toBeUndefined();
 
     // Subsequent open should require zero migrations
     const secondOpen = await loadAllProjectsWithMigrationInfo();
     expect(secondOpen.migratedCount).toBe(0);
-    expect(secondOpen.projects[0].schemaVersion).toBe(2);
+    expect(secondOpen.projects[0].schemaVersion).toBe(3);
   });
 });

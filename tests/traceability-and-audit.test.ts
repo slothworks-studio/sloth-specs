@@ -30,18 +30,18 @@ describe('Unified traceability index & sample project health', () => {
   it('aggregates both structured links and inline @ID mentions into backlinks', () => {
     const sample = createSampleProject();
     const index = buildTraceabilityIndex(sample);
-    const sch02Backlinks = index.incoming.get('SCH-02') ?? [];
-    expect(sch02Backlinks.some((e) => e.fromId === 'SCH-03')).toBe(true);
-    expect(sch02Backlinks.some((e) => e.fromId === 'FEAT-01' && e.viaMention)).toBe(true);
+    const sch01Backlinks = index.incoming.get('SCH-01') ?? [];
+    expect(sch01Backlinks.some((e) => e.fromId === 'FEAT-01' && e.viaMention)).toBe(true);
+    expect(sch01Backlinks.some((e) => e.fromId === 'RES-01.applyInput')).toBe(true);
 
     // Function callers propagate to parent RES-01 backlinks too
     const res01Backlinks = index.incoming.get('RES-01') ?? [];
-    expect(res01Backlinks.some((e) => e.toId === 'RES-01.readSample')).toBe(true);
+    expect(res01Backlinks.some((e) => e.toId === 'RES-01.applyInput')).toBe(true);
 
-    // Matrix contains all 3 features
+    // Matrix contains all 4 features
     const matrix = buildTraceabilityMatrix(sample, index);
-    expect(matrix).toHaveLength(3);
-    expect(matrix[0].moduleIds).toContain('MOD-01');
+    expect(matrix).toHaveLength(4);
+    expect(matrix[0].moduleIds).toContain('MOD-02');
   });
 
   it('sample project has zero errors and flags intentional REQ-03.3 warning', () => {

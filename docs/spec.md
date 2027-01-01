@@ -342,15 +342,15 @@ export interface SlothSpecsProject {
 - **Portable JSON I/O:**
   - **Export `.slothspecs.json`** and **Import `.slothspecs.json`** (also accepts legacy `.quickspecs.json`; validates `schemaVersion` within `1..CURRENT_SCHEMA_VERSION`, auto-migrates older versions, and reports clear errors on malformed or unsupported future versions).
   - **Desktop File System Access API (progressive enhancement):** When `window.showSaveFilePicker` / `showOpenFilePicker` is available (Chromium desktop browsers), offer "Save to File" / "Open File" so edits can overwrite a local `.slothspecs.json` directly.
-- **Built-in "Load Sample Project" button:** Loads a complete, realistic mini-project (*FieldNote Sensor Hub*) containing:
-  - 4 Schemas (`SCH-01 User`, `SCH-02 SensorNode`, `SCH-03 Reading` referencing `SCH-02`, `SCH-04 FieldReport` referencing `SCH-01` & `SCH-03[]`)
-  - 2 Resources (`RES-01 BLE Sensor Radio` with `scanNodes` / `readSample`, `RES-02 Sync API` with `uploadReport` / `listNodes`)
-  - 2 Roles (`ROLE-01 Field Technician`, `ROLE-02 Ops Reviewer`)
-  - 3 Features with 2–3 bulleted Requirements each using inline `@ID` chips and structured links
-  - 2 Shells (`SHL-01 Main App Shell`, `SHL-02 Auth Shell`) with named Areas and Nav Rules
-  - 4 Components (`CMP-01 Nav Rail`, `CMP-02 Sensor List`, `CMP-03 Capture Form`, `CMP-04 Report Detail`) wired for live click-through navigation
-  - 2 Deployable Modules (`MOD-01 Tablet PWA`, `MOD-02 Cloud Sync API`) with explicit `dependsOn` edge
-  - Plus 1 intentional warning (or a clean state option) clearly verifiable in Traceability Health.
+- **Built-in "Load Sample Project" button:** Loads a clean, realistic starter project (**RustCalc** — a simple Rust + `egui` / `eframe` desktop calculator without unit conversion) containing:
+  - 3 Schemas (`SCH-01 CalcState` referencing `SCH-02[]`, `SCH-02 HistoryEntry`, `SCH-03 CalcInput`)
+  - 2 Resources (`RES-01 CalcEngine` with `applyInput` / `clearHistory`, `RES-02 ClipboardBridge` with `copyDisplay`)
+  - 1 Role (`ROLE-01 Desktop User`)
+  - 4 Terminology entries, 2 Additional Pages (`DOC-01 Keyboard Shortcuts`, `DOC-02 Precision & Formatting Rules`), and 4 free-form Scripts (`SCR-01..04`)
+  - 4 Features (`FEAT-01..03` + nested sub-feature `FEAT-04`) with bulleted Requirements, tags, inline `@ID` mentions, and 1 intentional Health Audit warning (`REQ-03.3`)
+  - 2 Shells (`SHL-01 Calculator Window`, `SHL-02 Compact Mini Mode`) and 4 Components (`CMP-01..04`) wired for live click-through navigation
+  - 2 Deployable Modules (`MOD-01 rustcalc-ui`, `MOD-02 rustcalc-core`) with explicit `dependsOn` edge
+  - Full Design System (5 colors, 4 tokens, 2 rules, 1 SVG mockup `AST-01-calculator-layout-mockup.svg`)
 
 ---
 
@@ -369,6 +369,14 @@ export interface SlothSpecsProject {
   9. `Export` — live preview of generated Markdown wiki files, single-file MD copy, and ZIP download
 - **Top Bar:** Project switcher, Quick Search (`Ctrl/Cmd+K` jump to any entity by ID or title), Undo/Redo, Load Sample, JSON Import/Export, Dark/Light theme toggle.
 - **Reusable Backlinks ("Used by") Drawer/Section:** Present in the detail/inspector pane of every entity (`Schema`, `Resource`, `Role`, `Feature`, `Shell`, `Component`, `Module`), listing all incoming references grouped by type with one-click jump navigation.
+
+- **Schema v3 additions:**
+  - `DocPageDef` (`DOC-XX`): `{ id, title, summary, content }` — catch-all Markdown docs exported under `docs/pages/` and listed in `AGENTS.md` under **Additional Details**.
+  - `ScriptDef` (`SCR-XX`): `{ id, name, usage, command, parameters?, notes }` — free-form scripts/utilities (no enum/dropdown for `usage`) exported to `docs/scripts.md` and summarized in `AGENTS.md`.
+  - `specAppUrl?: string` — optional base URL (default `https://specs.slothworks.studio`) used in `AGENTS.md` deep-link instructions (`#p=<slug>&id=<ID>`).
+  - Optional Repo Folder Sync (`docs/sloth-specs.json` canonical JSON + diff-only `docs/**` writes + fenced `<!-- sloth-specs:start --> ... <!-- sloth-specs:end -->` `AGENTS.md` merge + external edit polling + counter self-healing in `syncAllCounters`).
+  - One-time **Eject** flow removing `docs/sloth-specs.json` and Sloth Specs agent rules while keeping all docs, scripts, pages, wireframes, assets, and custom `AGENTS.md` content.
+  - Export Studio interactive rendered **Wiki Preview** (`Preview` / `Raw` toggle, internal link navigation, inline SVGs/images, anchor scrolling, Back/Forward/Home history, and grouped sidebar filter).
 
 ### Screen Details
 1. **Schema Designer:**

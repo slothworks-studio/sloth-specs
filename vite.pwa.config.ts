@@ -21,6 +21,9 @@ export default defineConfig({
         theme_color: '#0f172a',
         background_color: '#0b1120',
         display: 'standalone',
+        launch_handler: {
+          client_mode: ['focus-existing', 'auto'],
+        },
         icons: [
           {
             src: '/pwa-192x192.png',

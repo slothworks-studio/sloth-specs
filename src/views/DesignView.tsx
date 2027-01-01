@@ -33,6 +33,7 @@ import {
   processUploadedAssetFile,
 } from '../engine/designSystem';
 import { EntityBadge } from '../components/common/EntityBadge';
+import { CopyLinkButton } from '../components/common/CopyLinkButton';
 import { MentionInput, MentionTextarea } from '../components/common/MentionInput';
 import { MarkdownText } from '../components/common/MarkdownText';
 import { BacklinksPanel } from '../components/common/BacklinksPanel';
@@ -818,6 +819,7 @@ export const DesignView: React.FC = () => {
                       style={dragItem.style}
                       data-dragging={dragItem['data-dragging']}
                       data-rule-card={rule.id}
+                      data-entity-target={rule.id}
                       role="button"
                       tabIndex={0}
                       onClick={() => setEditingRuleId(rule.id)}
@@ -839,6 +841,7 @@ export const DesignView: React.FC = () => {
                           <div className="flex flex-wrap items-center gap-2 min-w-0">
                             <span className="text-sm font-semibold truncate">{rule.title || 'Untitled Rule'}</span>
                             <EntityBadge id={rule.id} idOnly />
+                            <CopyLinkButton entityId={rule.id} />
                             <span className="px-2 py-0.5 rounded bg-slate-500/15 border qs-border-subtle text-[10px] font-medium qs-muted">
                               {rule.category ?? 'Layout'}
                             </span>
@@ -938,7 +941,7 @@ export const DesignView: React.FC = () => {
                 {ds.assets.map((asset) => {
                   const isLarge = asset.byteSize > 2 * 1024 * 1024;
                   return (
-                    <article key={asset.id} className="qs-panel rounded-xl p-4 space-y-3 min-w-0">
+                    <article key={asset.id} data-entity-target={asset.id} className="qs-panel rounded-xl p-4 space-y-3 min-w-0">
                       <button
                         type="button"
                         data-asset-thumb={asset.id}
@@ -975,6 +978,7 @@ export const DesignView: React.FC = () => {
                             className="qs-input font-semibold flex-1 min-w-0"
                           />
                           <EntityBadge id={asset.id} idOnly />
+                          <CopyLinkButton entityId={asset.id} />
                         </div>
                         <button
                           type="button"

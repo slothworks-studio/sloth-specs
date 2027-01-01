@@ -1,23 +1,110 @@
-import React, { useMemo, useState } from 'react';
-import { Check, Code2, Copy, Download, Eye, FileCode, FileText, FolderArchive } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Code2,
+  Copy,
+  Download,
+  Eye,
+  FileCode,
+  FileJson,
+  FileText,
+  FolderArchive,
+  FolderSync,
+  Home,
+  LogOut,
+  RefreshCw,
+  Search,
+  Unlink,
+} from 'lucide-react';
 import { useProjectStore } from '../store/ProjectStoreContext';
 import {
   buildWikiZipBlob,
   generateSingleFileMarkdown,
   generateWikiFiles,
+  type ExportFile,
 } from '../engine/exporters';
+import { DEFAULT_SPEC_APP_URL } from '../model/deepLinks';
 import { triggerDownload } from '../store/storage';
+import { supportsDirectoryAccess } from '../store/folderSync';
+import { headingAnchor, WikiDocPreview } from '../components/common/WikiDocPreview';
+import { EjectModal } from '../components/common/EjectModal';
 
 const SINGLE_FILE_KEY = '__SINGLE_FILE_MARKDOWN__';
 
+interface FileGroup {
+  label: string;
+  files: ExportFile[];
+}
+
+function groupWikiFiles(files: ExportFile[]): FileGroup[] {
+  const groups: Record<string, ExportFile[]> = {
+    Root: [],
+    'Core Docs': [],
+    Features: [],
+    Pages: [],
+    'Wireframes & Graphs': [],
+    Assets: [],
+    'Canonical Spec': [],
+  };
+
+  for (const f of files) {
+    if (f.path === 'AGENTS.md') {
+      groups.Root.push(f);
+    } else if (f.path === 'docs/sloth-specs.json') {
+      groups['Canonical Spec'].push(f);
+    } else if (f.path.startsWith('docs/features/')) {
+      groups.Features.push(f);
+    } else if (f.path.startsWith('docs/pages/')) {
+      groups.Pages.push(f);
+    } else if (f.path.startsWith('docs/wireframes/')) {
+      groups['Wireframes & Graphs'].push(f);
+    } else if (f.path.startsWith('docs/assets/')) {
+      groups.Assets.push(f);
+    } else {
+      groups['Core Docs'].push(f);
+    }
+  }
+
+  return Object.entries(groups)
+    .filter(([, list]) => list.length > 0)
+    .map(([label, list]) => ({ label, files: list }));
+}
+
 export const ExportView: React.FC = () => {
-  const { project, pushToast } = useProjectStore();
+  const {
+    project,
+    updateProject,
+    jumpToEntity,
+    pushToast,
+    folderStatus,
+    folderName,
+    lastFolderSyncAt,
+    linkProjectFolder,
+    reconnectProjectFolder,
+    syncFolderNow,
+    reloadFolderNow,
+    unlinkProjectFolder,
+    ejectProjectFolder,
+  } = useProjectStore();
+
+  const hasDirAccess = supportsDirectoryAccess();
   const wikiFiles = useMemo(() => generateWikiFiles(project), [project]);
   const singleMd = useMemo(() => generateSingleFileMarkdown(project), [project]);
-  const [selectedPath, setSelectedPath] = useState<string>('AGENTS.md');
+
+  const [history, setHistory] = useState<string[]>(['AGENTS.md']);
+  const [histIdx, setHistIdx] = useState(0);
+  const [docMode, setDocMode] = useState<'preview' | 'raw'>('preview');
   const [showRawSvg, setShowRawSvg] = useState(false);
+  const [fileFilter, setFileFilter] = useState('');
   const [copied, setCopied] = useState(false);
   const [zipping, setZipping] = useState(false);
+  const [ejectModalOpen, setEjectModalOpen] = useState(false);
+  const [ejecting, setEjecting] = useState(false);
+  const previewPaneRef = useRef<HTMLDivElement | null>(null);
+
+  const selectedPath = history[histIdx] ?? 'AGENTS.md';
 
   const selectedFile = useMemo(() => {
     if (selectedPath === SINGLE_FILE_KEY) {
@@ -30,6 +117,40 @@ export const ExportView: React.FC = () => {
     return wikiFiles.find((f) => f.path === selectedPath) ?? wikiFiles[0];
   }, [selectedPath, wikiFiles, singleMd, project.slug]);
 
+  const filteredGroups = useMemo(() => {
+    const q = fileFilter.trim().toLowerCase();
+    const list = q
+      ? wikiFiles.filter((f) => f.path.toLowerCase().includes(q))
+      : wikiFiles;
+    return groupWikiFiles(list);
+  }, [wikiFiles, fileFilter]);
+
+  const navigateTo = (path: string, anchor: string | null = null) => {
+    setShowRawSvg(false);
+    if (path !== selectedPath) {
+      setHistory((prev) => [...prev.slice(0, histIdx + 1), path]);
+      setHistIdx((prev) => prev + 1);
+    }
+    window.setTimeout(() => {
+      const container = previewPaneRef.current;
+      if (!container) return;
+      if (anchor) {
+        const cleanAnchor = headingAnchor(anchor);
+        const targetEl =
+          container.querySelector(`#wiki-h-${CSS.escape(cleanAnchor)}`) ??
+          container.querySelector(`[id*="${CSS.escape(cleanAnchor)}"]`);
+        if (targetEl instanceof HTMLElement) {
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return;
+        }
+      }
+      container.scrollTop = 0;
+    }, 40);
+  };
+
+  const canGoBack = histIdx > 0;
+  const canGoForward = histIdx < history.length - 1;
+
   const handleDownloadZip = async () => {
     setZipping(true);
     try {
@@ -40,6 +161,20 @@ export const ExportView: React.FC = () => {
       pushToast(err instanceof Error ? err.message : 'ZIP export failed', 'error');
     } finally {
       setZipping(false);
+    }
+  };
+
+  const handleDownloadEjectedZip = async () => {
+    setEjecting(true);
+    try {
+      const blob = await buildWikiZipBlob(project, { standalone: true });
+      triggerDownload(blob, `${project.slug || 'project'}-docs-standalone.zip`, 'application/zip');
+      pushToast(`Downloaded standalone docs ZIP (ejected)`, 'success');
+      setEjectModalOpen(false);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Ejected ZIP export failed', 'error');
+    } finally {
+      setEjecting(false);
     }
   };
 
@@ -64,54 +199,156 @@ export const ExportView: React.FC = () => {
     window.setTimeout(() => setCopied(false), 2000);
   };
 
+  const ejectMode: 'folder' | 'zip' =
+    hasDirAccess && folderStatus !== 'unlinked' ? 'folder' : 'zip';
+
   return (
     <div className="h-full flex flex-col min-h-0">
       {/* Header actions */}
-      <div className="shrink-0 p-4 border-b qs-border-subtle qs-panel flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-bold">Export Studio</h2>
-          <p className="text-xs qs-muted">
-            {wikiFiles.length} wiki bundle files ready — 100% client-side generation with zero network calls.
-          </p>
+      <div className="shrink-0 p-4 border-b qs-border-subtle qs-panel space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold">Export Studio</h2>
+            <p className="text-xs qs-muted">
+              {wikiFiles.length} wiki bundle files — browse rendered docs interactively or export
+              100% client-side.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={handleCopySingleMd} className="qs-btn">
+              {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+              {copied ? 'Copied MD' : 'Copy Single-File MD'}
+            </button>
+            <button type="button" onClick={handleDownloadSingleMd} className="qs-btn">
+              <Download className="w-4 h-4" />
+              Download .md
+            </button>
+            <button
+              type="button"
+              disabled={zipping}
+              onClick={handleDownloadZip}
+              className="qs-btn qs-btn-primary"
+            >
+              <FolderArchive className="w-4 h-4" />
+              {zipping ? 'Building ZIP...' : 'Download Wiki ZIP'}
+            </button>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleCopySingleMd}
-            className="qs-btn"
-          >
-            {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-            {copied ? 'Copied MD' : 'Copy Single-File MD'}
-          </button>
-          <button
-            type="button"
-            onClick={handleDownloadSingleMd}
-            className="qs-btn"
-          >
-            <Download className="w-4 h-4" />
-            Download .md
-          </button>
-          <button
-            type="button"
-            disabled={zipping}
-            onClick={handleDownloadZip}
-            className="qs-btn qs-btn-primary"
-          >
-            <FolderArchive className="w-4 h-4" />
-            {zipping ? 'Building ZIP...' : 'Download Wiki ZIP'}
-          </button>
+
+        {/* Repo Folder Sync, Deep Links & Eject strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t qs-border-subtle text-xs">
+          <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+            <label
+              htmlFor="spec-app-base-url"
+              className="text-[11px] font-semibold uppercase tracking-wider qs-muted shrink-0"
+            >
+              Deep-Link URL
+            </label>
+            <input
+              id="spec-app-base-url"
+              type="text"
+              aria-label="Spec App Base URL"
+              value={project.specAppUrl ?? ''}
+              placeholder={DEFAULT_SPEC_APP_URL}
+              onChange={(e) =>
+                updateProject(
+                  (prev) => ({
+                    ...prev,
+                    specAppUrl: e.target.value,
+                  }),
+                  { coalesceKey: 'spec-app-url' },
+                )
+              }
+              className="qs-input !py-1 !text-xs font-mono max-w-xs"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {hasDirAccess && (
+              folderStatus === 'unlinked' ? (
+                <button
+                  type="button"
+                  onClick={() => void linkProjectFolder()}
+                  className="qs-btn !py-1 !px-2.5 !text-xs"
+                >
+                  <FolderSync className="w-3.5 h-3.5" />
+                  Link Repo Folder
+                </button>
+              ) : folderStatus === 'needs-permission' ? (
+                <button
+                  type="button"
+                  onClick={() => void reconnectProjectFolder()}
+                  className="qs-btn !py-1 !px-2.5 !text-xs border-amber-500/50 text-amber-700 dark:text-amber-300"
+                >
+                  <FolderSync className="w-3.5 h-3.5" />
+                  Reconnect {folderName}
+                </button>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-mono">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    {folderName}
+                    {lastFolderSyncAt ? ` · ${lastFolderSyncAt}` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void syncFolderNow()}
+                    className="qs-btn !py-1 !px-2 !text-xs"
+                  >
+                    <FolderSync className="w-3.5 h-3.5" />
+                    Sync
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void reloadFolderNow()}
+                    className="qs-btn !py-1 !px-2 !text-xs"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Reload
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void unlinkProjectFolder()}
+                    className="qs-btn !py-1 !px-2 !text-xs"
+                    aria-label="Unlink repo folder"
+                  >
+                    <Unlink className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )
+            )}
+
+            <button
+              type="button"
+              data-testid="eject-trigger-btn"
+              onClick={() => setEjectModalOpen(true)}
+              className="qs-btn qs-btn-danger !py-1 !px-2.5 !text-xs"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              {ejectMode === 'folder' ? 'Eject Sloth Specs' : 'Eject as Standalone ZIP'}
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Split tree + live preview */}
       <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
-        <aside className="w-full md:w-80 shrink-0 border-b md:border-b-0 md:border-r qs-border-subtle qs-panel overflow-y-auto p-2 space-y-1 max-h-60 md:max-h-none">
+        <aside className="w-full md:w-80 shrink-0 border-b md:border-b-0 md:border-r qs-border-subtle qs-panel overflow-y-auto p-2 space-y-2 max-h-64 md:max-h-none">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 qs-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              aria-label="Filter export files"
+              value={fileFilter}
+              onChange={(e) => setFileFilter(e.target.value)}
+              placeholder="Filter docs..."
+              className="qs-input !pl-8 !py-1 !text-xs"
+            />
+          </div>
+
           <button
             type="button"
-            onClick={() => {
-              setSelectedPath(SINGLE_FILE_KEY);
-              setShowRawSvg(false);
-            }}
+            onClick={() => navigateTo(SINGLE_FILE_KEY)}
             className={`w-full text-left px-2.5 py-2 rounded-lg flex items-center gap-2 text-xs cursor-pointer border ${
               selectedPath === SINGLE_FILE_KEY
                 ? 'bg-emerald-500/15 border-emerald-500/40 font-semibold'
@@ -122,44 +359,106 @@ export const ExportView: React.FC = () => {
             <span className="truncate">Combined Single-File Markdown</span>
           </button>
 
-          <div className="px-2 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider qs-muted">
-            Wiki ZIP Bundle ({wikiFiles.length} files)
-          </div>
-
-          {wikiFiles.map((file) => {
-            const active = selectedPath === file.path;
-            return (
-              <button
-                key={file.path}
-                type="button"
-                onClick={() => {
-                  setSelectedPath(file.path);
-                  setShowRawSvg(false);
-                }}
-                className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs font-mono cursor-pointer border ${
-                  active
-                    ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-700 dark:text-cyan-200'
-                    : 'border-transparent hover:bg-slate-500/10 qs-muted'
-                }`}
-              >
-                {file.kind === 'svg' ? (
-                  <FileCode className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                ) : (
-                  <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                )}
-                <span className="truncate">{file.path}</span>
-              </button>
-            );
-          })}
+          {filteredGroups.map((group) => (
+            <div key={group.label} className="space-y-0.5">
+              <div className="px-2 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wider qs-muted">
+                {group.label} ({group.files.length})
+              </div>
+              {group.files.map((file) => {
+                const active = selectedPath === file.path;
+                return (
+                  <button
+                    key={file.path}
+                    type="button"
+                    onClick={() => navigateTo(file.path)}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs font-mono cursor-pointer border ${
+                      active
+                        ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-700 dark:text-cyan-200'
+                        : 'border-transparent hover:bg-slate-500/10 qs-muted'
+                    }`}
+                  >
+                    {file.kind === 'svg' ? (
+                      <FileCode className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    ) : file.kind === 'json' ? (
+                      <FileJson className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    ) : (
+                      <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    )}
+                    <span className="truncate">{file.path}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </aside>
 
         <section className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
-          <div className="px-4 py-2 border-b qs-border-subtle qs-surface-2/50 flex items-center justify-between gap-2 shrink-0">
-            <span className="font-mono text-xs font-semibold truncate">{selectedFile.path}</span>
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-mono qs-muted">
+          <div className="px-3 sm:px-4 py-2 border-b qs-border-subtle qs-surface-2/50 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <button
+                type="button"
+                disabled={!canGoBack}
+                onClick={() => setHistIdx((i) => Math.max(0, i - 1))}
+                aria-label="Previous doc"
+                className="qs-btn !p-1 shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={!canGoForward}
+                onClick={() => setHistIdx((i) => Math.min(history.length - 1, i + 1))}
+                aria-label="Next doc"
+                className="qs-btn !p-1 shrink-0"
+              >
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('AGENTS.md')}
+                aria-label="Go to AGENTS.md"
+                title="Home (AGENTS.md)"
+                className="qs-btn !p-1 shrink-0"
+              >
+                <Home className="w-3.5 h-3.5" />
+              </button>
+              <span className="font-mono text-xs font-semibold truncate ml-1">
+                {selectedFile.path}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[11px] font-mono qs-muted hidden sm:inline">
                 {selectedFile.content.length.toLocaleString()} chars
               </span>
+              {selectedFile.kind === 'markdown' && (
+                <div className="inline-flex rounded-lg border qs-border-subtle overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setDocMode('preview')}
+                    className={`px-2 py-1 text-[11px] font-medium flex items-center gap-1 cursor-pointer ${
+                      docMode === 'preview'
+                        ? 'bg-cyan-500/20 text-cyan-700 dark:text-cyan-200'
+                        : 'qs-muted hover:bg-slate-500/10'
+                    }`}
+                  >
+                    <Eye className="w-3 h-3" />
+                    Preview
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDocMode('raw')}
+                    className={`px-2 py-1 text-[11px] font-medium flex items-center gap-1 cursor-pointer border-l qs-border-subtle ${
+                      docMode === 'raw'
+                        ? 'bg-cyan-500/20 text-cyan-700 dark:text-cyan-200'
+                        : 'qs-muted hover:bg-slate-500/10'
+                    }`}
+                  >
+                    <Code2 className="w-3 h-3" />
+                    Raw
+                  </button>
+                </div>
+              )}
               {selectedFile.kind === 'svg' && (
                 <button
                   type="button"
@@ -173,7 +472,7 @@ export const ExportView: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex-1 overflow-auto p-4 qs-blueprint-bg">
+          <div ref={previewPaneRef} className="flex-1 overflow-auto p-4 qs-blueprint-bg">
             {selectedFile.kind === 'binary' && selectedFile.dataUrl ? (
               <div
                 data-testid="export-image-preview"
@@ -191,6 +490,15 @@ export const ExportView: React.FC = () => {
                 className="w-full max-w-5xl overflow-auto [&_svg]:block [&_svg]:max-w-full [&_svg]:h-auto [&_svg]:bg-white [&_svg]:rounded-lg [&_svg]:shadow-xl [&_svg]:p-2 [&_svg]:border [&_svg]:border-slate-300/60 [&_svg:not([width])]:w-full"
                 dangerouslySetInnerHTML={{ __html: selectedFile.content }}
               />
+            ) : selectedFile.kind === 'markdown' && docMode === 'preview' ? (
+              <WikiDocPreview
+                currentPath={selectedPath === SINGLE_FILE_KEY ? 'AGENTS.md' : selectedFile.path}
+                content={selectedFile.content}
+                wikiFiles={wikiFiles}
+                projectSlug={project.slug}
+                onNavigate={navigateTo}
+                onDeepLink={(entityId) => jumpToEntity(entityId)}
+              />
             ) : (
               <pre
                 data-testid="export-code-preview"
@@ -202,6 +510,27 @@ export const ExportView: React.FC = () => {
           </div>
         </section>
       </div>
+
+      <EjectModal
+        open={ejectModalOpen}
+        mode={ejectMode}
+        folderName={folderName}
+        busy={ejecting}
+        onCancel={() => setEjectModalOpen(false)}
+        onConfirm={async () => {
+          if (ejectMode === 'folder') {
+            setEjecting(true);
+            try {
+              const ok = await ejectProjectFolder();
+              if (ok) setEjectModalOpen(false);
+            } finally {
+              setEjecting(false);
+            }
+          } else {
+            await handleDownloadEjectedZip();
+          }
+        }}
+      />
     </div>
   );
 };

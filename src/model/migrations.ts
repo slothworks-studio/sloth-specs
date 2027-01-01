@@ -5,6 +5,8 @@ import {
   STACK_CATEGORIES,
   type CrossCuttingCategory,
   type CrossCuttingEntry,
+  type DocPageDef,
+  type ScriptDef,
   type SlothSpecsProject,
   type StackCategory,
   type StackEntry,
@@ -36,11 +38,12 @@ const CROSS_CUTTING_CATEGORY_SET = new Set<string>(CROSS_CUTTING_CATEGORIES);
 
 function syncCounterMax(
   counters: Record<string, number>,
-  prefix: 'STK' | 'CCC',
+  prefix: string,
   ids: string[],
-): Record<string, number> {
+): { counters: Record<string, number>; changed: boolean } {
   const re = new RegExp(`^${prefix}-(\\d+)$`);
-  let maxVal = counters[prefix] ?? 0;
+  const prevVal = counters[prefix] ?? 0;
+  let maxVal = prevVal;
   for (const id of ids) {
     const m = re.exec(id);
     if (m) {
@@ -48,7 +51,103 @@ function syncCounterMax(
       if (Number.isFinite(n) && n > maxVal) maxVal = n;
     }
   }
-  return { ...counters, [prefix]: maxVal };
+  if (maxVal === prevVal && prefix in counters) {
+    return { counters, changed: false };
+  }
+  if (maxVal === prevVal && maxVal === 0 && !(prefix in counters)) {
+    return { counters, changed: false };
+  }
+  return { counters: { ...counters, [prefix]: maxVal }, changed: maxVal !== prevVal };
+}
+
+function syncReqCounters(
+  counters: Record<string, number>,
+  features: Array<{ id?: string; requirements?: Array<{ id?: string }> }>,
+): { counters: Record<string, number>; changed: boolean } {
+  let next = counters;
+  let changed = false;
+  for (const feat of features) {
+    const reqs = Array.isArray(feat?.requirements) ? feat.requirements : [];
+    for (const req of reqs) {
+      if (typeof req?.id !== 'string') continue;
+      const m = /^REQ-(\d+)\.(\d+)$/.exec(req.id.trim());
+      if (!m) continue;
+      const key = `REQ:${m[1]}`;
+      const num = Number.parseInt(m[2], 10);
+      if (!Number.isFinite(num)) continue;
+      const current = next[key] ?? 0;
+      if (num > current) {
+        if (next === counters) next = { ...counters };
+        next[key] = num;
+        changed = true;
+      }
+    }
+  }
+  return { counters: next, changed };
+}
+
+/**
+ * Self-heals monotonic counters after manual or agent edits to docs/sloth-specs.json.
+ * Only bumps counters upward when an existing entity ID exceeds the stored counter.
+ */
+export function syncAllCounters(
+  working: Record<string, unknown>,
+  initialCounters: Record<string, number>,
+): { counters: Record<string, number>; changed: boolean } {
+  let next = { ...initialCounters };
+  let changed = false;
+
+  const bump = (prefix: string, ids: Array<unknown>) => {
+    const valid = ids.filter((v): v is string => typeof v === 'string');
+    const res = syncCounterMax(next, prefix, valid);
+    next = res.counters;
+    if (res.changed) changed = true;
+  };
+
+  const overview = (working.overview ?? {}) as Record<string, unknown>;
+  const schemas = Array.isArray(working.schemas) ? (working.schemas as Array<Record<string, unknown>>) : [];
+  const resources = Array.isArray(working.resources) ? (working.resources as Array<Record<string, unknown>>) : [];
+  const roles = Array.isArray(working.roles) ? (working.roles as Array<Record<string, unknown>>) : [];
+  const features = Array.isArray(working.features) ? (working.features as Array<Record<string, unknown>>) : [];
+  const shells = Array.isArray(working.shells) ? (working.shells as Array<Record<string, unknown>>) : [];
+  const components = Array.isArray(working.components) ? (working.components as Array<Record<string, unknown>>) : [];
+  const modules = Array.isArray(working.modules) ? (working.modules as Array<Record<string, unknown>>) : [];
+  const pages = Array.isArray(working.pages) ? (working.pages as Array<Record<string, unknown>>) : [];
+  const scripts = Array.isArray(working.scripts) ? (working.scripts as Array<Record<string, unknown>>) : [];
+  const ds = (working.designSystem ?? {}) as Record<string, unknown>;
+
+  const listIds = (arr: unknown): Array<unknown> =>
+    Array.isArray(arr) ? arr.map((item) => (item && typeof item === 'object' ? (item as Record<string, unknown>).id : undefined)) : [];
+
+  bump('SCH', listIds(schemas));
+  bump('PROP', schemas.flatMap((s) => listIds(s.props)));
+  bump('RES', listIds(resources));
+  const fns = resources.flatMap((r) => (Array.isArray(r.functions) ? (r.functions as Array<Record<string, unknown>>) : []));
+  bump('FN', fns.map((f) => f.id));
+  bump('PARAM', fns.flatMap((f) => listIds(f.inputs)));
+  bump('ROLE', listIds(roles));
+  bump('FEAT', listIds(features));
+  bump('SHL', listIds(shells));
+  bump('AREA', shells.flatMap((s) => listIds(s.areas)));
+  bump('NAV', shells.flatMap((s) => listIds(s.navRules)));
+  bump('CMP', listIds(components));
+  bump('BLK', components.flatMap((c) => listIds(c.blocks)));
+  bump('MOD', listIds(modules));
+  bump('ADR', listIds(overview.decisions));
+  bump('STK', listIds(overview.stackItems));
+  bump('CCC', listIds(overview.crossCuttingItems));
+  bump('CLR', listIds(ds.colors));
+  bump('TOK', listIds(ds.tokens));
+  bump('RULE', listIds(ds.rules));
+  bump('AST', listIds(ds.assets));
+  bump('DOC', listIds(pages));
+  bump('SCR', listIds(scripts));
+
+  const reqRes = syncReqCounters(next, features as Array<{ id?: string; requirements?: Array<{ id?: string }> }>);
+  next = reqRes.counters;
+  if (reqRes.changed) changed = true;
+
+  return { counters: next, changed };
 }
 
 function normalizeStackItems(
@@ -99,7 +198,7 @@ function normalizeStackItems(
     nextCounters,
     'STK',
     stackItems.map((s) => s.id),
-  );
+  ).counters;
   return { stackItems, counters: nextCounters, changed };
 }
 
@@ -151,7 +250,7 @@ function normalizeCrossCuttingItems(
     nextCounters,
     'CCC',
     crossCuttingItems.map((c) => c.id),
-  );
+  ).counters;
   return { crossCuttingItems, counters: nextCounters, changed };
 }
 
@@ -192,6 +291,23 @@ const MIGRATION_STEPS: MigrationStep[] = [
         schemaVersion: 2,
         counters: crossRes.counters,
         overview: nextOverview,
+      };
+    },
+  },
+  {
+    from: 2,
+    to: 3,
+    description: 'Add optional pages (DOC-XX), scripts (SCR-XX), and specAppUrl fields',
+    run: (raw) => {
+      const counters = { ...((raw.counters as Record<string, number>) ?? {}) };
+      if (typeof counters.DOC !== 'number') counters.DOC = 0;
+      if (typeof counters.SCR !== 'number') counters.SCR = 0;
+      return {
+        ...raw,
+        schemaVersion: 3,
+        counters,
+        pages: Array.isArray(raw.pages) ? raw.pages : [],
+        scripts: Array.isArray(raw.scripts) ? raw.scripts : [],
       };
     },
   },
@@ -274,6 +390,66 @@ export function migrateProject(input: unknown): MigrationResult {
         }))
     : [];
 
+  let nextCounters = crossNorm.counters;
+  let pagesChanged = false;
+  const pages: DocPageDef[] = Array.isArray(working.pages)
+    ? (working.pages as Array<Record<string, unknown>>)
+        .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+        .map((p) => {
+          let id = typeof p.id === 'string' && p.id.trim() ? p.id.trim() : '';
+          if (!id) {
+            const gen = nextId(nextCounters, 'DOC');
+            nextCounters = gen.counters;
+            id = gen.id;
+            pagesChanged = true;
+          }
+          return {
+            id,
+            title: typeof p.title === 'string' ? p.title : '',
+            summary: typeof p.summary === 'string' ? p.summary : '',
+            content: typeof p.content === 'string' ? p.content : '',
+          };
+        })
+    : [];
+
+  let scriptsChanged = false;
+  const scripts: ScriptDef[] = Array.isArray(working.scripts)
+    ? (working.scripts as Array<Record<string, unknown>>)
+        .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+        .map((s) => {
+          let id = typeof s.id === 'string' && s.id.trim() ? s.id.trim() : '';
+          if (!id) {
+            const gen = nextId(nextCounters, 'SCR');
+            nextCounters = gen.counters;
+            id = gen.id;
+            scriptsChanged = true;
+          }
+          return {
+            id,
+            name: typeof s.name === 'string' ? s.name : '',
+            usage: typeof s.usage === 'string' ? s.usage : '',
+            command: typeof s.command === 'string' ? s.command : '',
+            parameters: typeof s.parameters === 'string' ? s.parameters : '',
+            notes: typeof s.notes === 'string' ? s.notes : '',
+          };
+        })
+    : [];
+
+  const specAppUrlRaw = typeof working.specAppUrl === 'string' ? working.specAppUrl.trim() : '';
+  const specAppUrl = specAppUrlRaw || undefined;
+
+  const counterSync = syncAllCounters(
+    {
+      ...working,
+      overview: normalizedOverview,
+      designSystem,
+      pages,
+      scripts,
+    },
+    nextCounters,
+  );
+  nextCounters = counterSync.counters;
+
   const features = Array.isArray(working.features)
     ? (working.features as SlothSpecsProject['features']).map((f) => ({
         ...f,
@@ -301,16 +477,28 @@ export function migrateProject(input: unknown): MigrationResult {
   const project: SlothSpecsProject = {
     ...(working as unknown as SlothSpecsProject),
     schemaVersion: CURRENT_SCHEMA_VERSION,
-    counters: crossNorm.counters,
+    ...(specAppUrl ? { specAppUrl } : {}),
+    counters: nextCounters,
     overview: normalizedOverview,
     terminology,
+    pages,
+    scripts,
     features,
     shells,
     components,
     designSystem,
   };
+  if (!specAppUrl) {
+    delete project.specAppUrl;
+  }
 
-  const migrated = appliedSteps.length > 0 || stackNorm.changed || crossNorm.changed;
+  const migrated =
+    appliedSteps.length > 0 ||
+    stackNorm.changed ||
+    crossNorm.changed ||
+    pagesChanged ||
+    scriptsChanged ||
+    counterSync.changed;
 
   return {
     project,

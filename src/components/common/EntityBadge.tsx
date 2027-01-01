@@ -34,6 +34,10 @@ const KIND_STYLES: Record<EntityKind, string> = {
     'bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/35 hover:bg-orange-500/25',
   asset:
     'bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300 border-fuchsia-500/35 hover:bg-fuchsia-500/25',
+  page:
+    'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/35 hover:bg-teal-500/25',
+  script:
+    'bg-lime-500/15 text-lime-700 dark:text-lime-300 border-lime-500/35 hover:bg-lime-500/25',
   unknown:
     'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/30',
 };

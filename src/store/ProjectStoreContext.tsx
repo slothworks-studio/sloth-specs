@@ -9,23 +9,44 @@ import {
 import { createBlankProject, createSampleProject } from '../model/sampleProject';
 import { makeProjectId, normalizeProject, slugify } from '../model/ids';
 import {
+  buildEntityDeepLink,
+  buildEntityHash,
+  parseDeepLinkHash,
+} from '../model/deepLinks';
+import {
+  deleteFolderHandle,
   deleteProjectById,
+  getFolderHandle,
   getMeta,
   getStorageBackendName,
   loadAllProjectsWithMigrationInfo,
+  saveFolderHandle,
   saveProject,
   setMeta,
   type FilePickerHandle,
 } from './storage';
+import {
+  ejectSlothSpecsFromFolder,
+  pickProjectFolder,
+  queryFolderPermission,
+  readProjectFromFolder,
+  requestFolderPermission,
+  syncProjectToFolder,
+  type DirHandleLike,
+} from './folderSync';
 import { buildTraceabilityIndex } from '../engine/traceability';
 import type { TraceabilityIndex } from '../engine/traceabilityTypes';
 
 const MAX_HISTORY = 50;
 const AUTOSAVE_MS = 300;
+const FOLDER_AUTOSYNC_MS = 450;
+const FOLDER_POLL_MS = 3000;
 const META_ACTIVE_PROJECT = 'activeProjectId';
 const META_THEME = 'theme';
+const DEEP_LINK_CHANNEL = 'sloth-specs:deep-link';
 
 export type ThemeMode = 'dark' | 'light';
+export type FolderSyncStatus = 'unlinked' | 'needs-permission' | 'linked' | 'syncing' | 'error';
 
 export interface SelectedEntityIds {
   schemaId: string | null;
@@ -37,6 +58,23 @@ export interface SelectedEntityIds {
   moduleId: string | null;
   highlightReqId: string | null;
   highlightAreaId: string | null;
+  highlightEntityId: string | null;
+}
+
+export interface FolderConflictState {
+  project: SlothSpecsProject;
+  rawText: string;
+  lastModified: number;
+  path: string;
+}
+
+export interface PendingFolderLinkState {
+  handle: DirHandleLike;
+  folderName: string;
+  existingProject: SlothSpecsProject;
+  rawText: string;
+  lastModified: number;
+  path: string;
 }
 
 interface UpdateOptions {
@@ -80,8 +118,24 @@ interface ProjectStoreValue {
   undo: () => void;
   redo: () => void;
   jumpToEntity: (id: string) => void;
+  getDeepLinkUrl: (entityId?: string) => string;
   fileHandle: FilePickerHandle | null;
   setFileHandle: (h: FilePickerHandle | null) => void;
+  folderStatus: FolderSyncStatus;
+  folderName: string | null;
+  lastFolderSyncAt: string | null;
+  folderError: string | null;
+  folderConflict: FolderConflictState | null;
+  pendingFolderLink: PendingFolderLinkState | null;
+  linkProjectFolder: () => Promise<void>;
+  openProjectFromFolder: () => Promise<void>;
+  confirmPendingFolderLink: (choice: 'load' | 'overwrite' | 'cancel') => Promise<void>;
+  reconnectProjectFolder: () => Promise<void>;
+  syncFolderNow: () => Promise<void>;
+  reloadFolderNow: () => Promise<void>;
+  resolveFolderConflict: (choice: 'disk' | 'local') => Promise<void>;
+  unlinkProjectFolder: () => Promise<void>;
+  ejectProjectFolder: () => Promise<boolean>;
   searchOpen: boolean;
   setSearchOpen: (open: boolean) => void;
   lastSavedAt: string | null;
@@ -102,6 +156,7 @@ const EMPTY_SELECTION: SelectedEntityIds = {
   moduleId: null,
   highlightReqId: null,
   highlightAreaId: null,
+  highlightEntityId: null,
 };
 
 function pickInitialSelection(project: SlothSpecsProject): SelectedEntityIds {
@@ -115,6 +170,7 @@ function pickInitialSelection(project: SlothSpecsProject): SelectedEntityIds {
     moduleId: project.modules[0]?.id ?? null,
     highlightReqId: null,
     highlightAreaId: null,
+    highlightEntityId: null,
   };
 }
 
@@ -126,6 +182,10 @@ function applyThemeClass(theme: ThemeMode): void {
   } else {
     root.classList.remove('dark');
   }
+}
+
+function nowTimeString(): string {
+  return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
 export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -144,23 +204,349 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
+  // Folder sync state
+  const [folderStatus, setFolderStatus] = useState<FolderSyncStatus>('unlinked');
+  const [folderName, setFolderName] = useState<string | null>(null);
+  const [lastFolderSyncAt, setLastFolderSyncAt] = useState<string | null>(null);
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const [folderConflict, setFolderConflict] = useState<FolderConflictState | null>(null);
+  const [pendingFolderLink, setPendingFolderLink] = useState<PendingFolderLinkState | null>(null);
+
   // Undo/redo stacks
   const [past, setPast] = useState<SlothSpecsProject[]>([]);
   const [future, setFuture] = useState<SlothSpecsProject[]>([]);
   const lastCoalesceRef = useRef<{ key: string; at: number } | null>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const folderSyncTimerRef = useRef<number | null>(null);
+  const initialDeepLinkDoneRef = useRef(false);
+  const channelRef = useRef<BroadcastChannel | null>(null);
+
+  // Live refs for async folder callbacks
+  const projectsRef = useRef<SlothSpecsProject[]>([]);
+  const activeIdRef = useRef<string | null>(null);
+  const folderHandleRef = useRef<DirHandleLike | null>(null);
+  const folderStatusRef = useRef<FolderSyncStatus>('unlinked');
+  const folderMetaRef = useRef<{ lastWrittenJson: string; lastModified: number }>({
+    lastWrittenJson: '',
+    lastModified: 0,
+  });
+  const pendingLocalSyncRef = useRef(false);
+  const isCheckingFolderRef = useRef(false);
+
+  projectsRef.current = projects;
+  activeIdRef.current = activeId;
+  folderStatusRef.current = folderStatus;
 
   const pushToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
     const id = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev.slice(-3), { id, tone, text }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4200);
+    }, 4500);
   }, []);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  const activeProject = useMemo(() => {
+    if (!activeId) return null;
+    return projects.find((p) => p.id === activeId) ?? null;
+  }, [projects, activeId]);
+
+  const project = activeProject ?? emptySentinel;
+  const traceIndex = useMemo(() => buildTraceabilityIndex(project), [project]);
+  const traceIndexRef = useRef<TraceabilityIndex>(traceIndex);
+  traceIndexRef.current = traceIndex;
+
+  const jumpToEntity = useCallback((rawId: string, indexOverride?: TraceabilityIndex) => {
+    const id = rawId.trim();
+    if (!id) return;
+    const idx = indexOverride ?? traceIndexRef.current;
+    if (id === 'OVERVIEW') {
+      setSelectedIds((prev) => ({ ...prev, highlightEntityId: null }));
+      setActiveNav('overview');
+      return;
+    }
+    if (id.startsWith('ADR-')) {
+      setSelectedIds((prev) => ({ ...prev, highlightEntityId: id }));
+      setActiveNav('overview');
+      return;
+    }
+    if (id.startsWith('DOC-')) {
+      setSelectedIds((prev) => ({ ...prev, highlightEntityId: id }));
+      setActiveNav('pages');
+      return;
+    }
+    if (id.startsWith('SCR-')) {
+      setSelectedIds((prev) => ({ ...prev, highlightEntityId: id }));
+      setActiveNav('scripts');
+      return;
+    }
+    if (id.startsWith('SCH-')) {
+      setSelectedIds((prev) => ({ ...prev, schemaId: id, highlightEntityId: id }));
+      setActiveNav('schemas');
+      return;
+    }
+    if (id.startsWith('RES-')) {
+      const resId = id.split('.')[0];
+      setSelectedIds((prev) => ({ ...prev, resourceId: resId, highlightEntityId: id }));
+      setActiveNav('resources');
+      return;
+    }
+    if (id.startsWith('ROLE-')) {
+      setSelectedIds((prev) => ({ ...prev, roleId: id, highlightEntityId: id }));
+      setActiveNav('roles');
+      return;
+    }
+    if (id.startsWith('FEAT-')) {
+      setSelectedIds((prev) => ({
+        ...prev,
+        featureId: id,
+        highlightReqId: null,
+        highlightEntityId: id,
+      }));
+      setActiveNav('features');
+      return;
+    }
+    if (id.startsWith('REQ-')) {
+      const match = /^REQ-(\d+)\./.exec(id);
+      const featId = match ? `FEAT-${match[1]}` : null;
+      setSelectedIds((prev) => ({
+        ...prev,
+        featureId: featId ?? prev.featureId,
+        highlightReqId: id,
+        highlightEntityId: id,
+      }));
+      setActiveNav('features');
+      return;
+    }
+    if (id.includes('/AREA-')) {
+      const [shlId, areaId] = id.split('/');
+      setSelectedIds((prev) => ({
+        ...prev,
+        shellId: shlId,
+        highlightAreaId: areaId,
+        highlightEntityId: id,
+      }));
+      setUiuxTab('shells');
+      setActiveNav('uiux');
+      return;
+    }
+    if (id.startsWith('AREA-')) {
+      const shlId = idx.areaToShell.get(id);
+      setSelectedIds((prev) => ({
+        ...prev,
+        shellId: shlId ?? prev.shellId,
+        highlightAreaId: id,
+        highlightEntityId: id,
+      }));
+      setUiuxTab('shells');
+      setActiveNav('uiux');
+      return;
+    }
+    if (id.startsWith('SHL-')) {
+      setSelectedIds((prev) => ({
+        ...prev,
+        shellId: id,
+        highlightAreaId: null,
+        highlightEntityId: id,
+      }));
+      setUiuxTab('shells');
+      setActiveNav('uiux');
+      return;
+    }
+    if (id.startsWith('CMP-')) {
+      setSelectedIds((prev) => ({ ...prev, componentId: id, highlightEntityId: id }));
+      setUiuxTab('components');
+      setActiveNav('uiux');
+      return;
+    }
+    if (id.startsWith('MOD-')) {
+      setSelectedIds((prev) => ({ ...prev, moduleId: id, highlightEntityId: id }));
+      setActiveNav('modules');
+      return;
+    }
+    if (id.startsWith('CLR-')) {
+      setSelectedIds((prev) => ({ ...prev, highlightEntityId: id }));
+      setDesignTab('palette');
+      setActiveNav('design');
+      return;
+    }
+    if (id.startsWith('TOK-')) {
+      setSelectedIds((prev) => ({ ...prev, highlightEntityId: id }));
+      setDesignTab('tokens');
+      setActiveNav('design');
+      return;
+    }
+    if (id.startsWith('RULE-')) {
+      setSelectedIds((prev) => ({ ...prev, highlightEntityId: id }));
+      setDesignTab('rules');
+      setActiveNav('design');
+      return;
+    }
+    if (id.startsWith('AST-')) {
+      setSelectedIds((prev) => ({ ...prev, highlightEntityId: id }));
+      setDesignTab('assets');
+      setActiveNav('design');
+    }
+  }, []);
+
+  const applyDeepLink = useCallback(
+    (projectRef: string | null, entityId: string | null, listOverride?: SlothSpecsProject[]) => {
+      const list = listOverride ?? projectsRef.current;
+      let targetProject: SlothSpecsProject | undefined;
+
+      if (projectRef) {
+        const refLower = projectRef.toLowerCase();
+        targetProject = list.find(
+          (p) => p.slug.toLowerCase() === refLower || p.id.toLowerCase() === refLower,
+        );
+        if (!targetProject) {
+          pushToast(`Deep link project "${projectRef}" was not found locally.`, 'warning');
+          return false;
+        }
+        if (targetProject.id !== activeIdRef.current) {
+          setActiveId(targetProject.id);
+          setPast([]);
+          setFuture([]);
+          setFileHandle(null);
+          setSelectedIds(pickInitialSelection(targetProject));
+          setMeta(META_ACTIVE_PROJECT, targetProject.id).catch(() => {});
+        }
+      } else {
+        targetProject = list.find((p) => p.id === activeIdRef.current) ?? list[0];
+      }
+
+      if (targetProject && entityId) {
+        const idx = buildTraceabilityIndex(targetProject);
+        if (!idx.entityMap.has(entityId) && entityId !== 'OVERVIEW') {
+          pushToast(`Deep link entity "${entityId}" not found in "${targetProject.name}".`, 'warning');
+          return false;
+        }
+        jumpToEntity(entityId, idx);
+      }
+      return Boolean(targetProject);
+    },
+    [jumpToEntity, pushToast],
+  );
+
+  // Sync folder handle when switching projects
+  const writeProjectToLinkedFolder = useCallback(
+    async (handle: DirHandleLike, target: SlothSpecsProject, quiet = false) => {
+      setFolderStatus('syncing');
+      setFolderError(null);
+      try {
+        const res = await syncProjectToFolder(handle, target);
+        folderMetaRef.current = {
+          lastWrittenJson: res.jsonText,
+          lastModified: res.lastModified,
+        };
+        pendingLocalSyncRef.current = false;
+        setFolderStatus('linked');
+        setLastFolderSyncAt(nowTimeString());
+        if (!quiet) {
+          const total = res.writtenCount + res.removedCount;
+          pushToast(
+            total > 0
+              ? `Synced ${handle.name} (${res.writtenCount} written, ${res.removedCount} pruned, ${res.skippedCount} unchanged)`
+              : `${handle.name} is already up to date`,
+            'success',
+          );
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Folder sync failed.';
+        setFolderStatus('error');
+        setFolderError(msg);
+        if (!quiet) pushToast(`Folder sync failed: ${msg}`, 'error');
+      }
+    },
+    [pushToast],
+  );
+
+  const checkLinkedFolderForUpdates = useCallback(
+    async (handle: DirHandleLike, projectId: string, forceToastIfClean = false) => {
+      if (isCheckingFolderRef.current) return;
+      isCheckingFolderRef.current = true;
+      try {
+        const readRes = await readProjectFromFolder(handle);
+        if (activeIdRef.current !== projectId) return;
+        if (!readRes.ok) {
+          setFolderError(readRes.error);
+          setFolderStatus('error');
+          if (forceToastIfClean) pushToast(`Reload failed: ${readRes.error}`, 'error');
+          return;
+        }
+        if (!readRes.exists) {
+          if (forceToastIfClean) pushToast(`No docs/sloth-specs.json found in ${handle.name}.`, 'warning');
+          return;
+        }
+
+        const meta = folderMetaRef.current;
+        if (
+          readRes.rawText === meta.lastWrittenJson ||
+          (meta.lastModified > 0 && readRes.lastModified <= meta.lastModified && readRes.rawText === meta.lastWrittenJson)
+        ) {
+          if (forceToastIfClean) pushToast(`${handle.name} has no new changes on disk.`, 'info');
+          return;
+        }
+
+        // Avoid false "Reloaded updates" toast on clean reconnect when disk matches memory
+        const currentProj = projectsRef.current.find((p) => p.id === projectId);
+        if (
+          currentProj &&
+          JSON.stringify({ ...currentProj, id: '' }) ===
+            JSON.stringify({ ...readRes.project, id: '' })
+        ) {
+          folderMetaRef.current = {
+            lastWrittenJson: readRes.rawText,
+            lastModified: readRes.lastModified,
+          };
+          if (forceToastIfClean) pushToast(`${handle.name} is already up to date.`, 'info');
+          return;
+        }
+
+        // First read after linking/reconnecting when we didn't write yet
+        if (!meta.lastWrittenJson && readRes.lastModified === meta.lastModified) {
+          if (forceToastIfClean) pushToast(`${handle.name} is already up to date.`, 'info');
+          return;
+        }
+
+        if (pendingLocalSyncRef.current && !forceToastIfClean) {
+          setFolderConflict({
+            project: readRes.project,
+            rawText: readRes.rawText,
+            lastModified: readRes.lastModified,
+            path: readRes.path,
+          });
+          return;
+        }
+
+        // Apply reloaded project keeping local project ID so folder binding stays intact
+        const merged: SlothSpecsProject = {
+          ...readRes.project,
+          id: projectId,
+        };
+        setProjects((prev) => prev.map((p) => (p.id === projectId ? merged : p)));
+        saveProject(merged).catch(() => {});
+        setFolderConflict(null);
+        folderMetaRef.current = {
+          lastWrittenJson: readRes.rawText,
+          lastModified: readRes.lastModified,
+        };
+
+        // Regenerate changed docs + fenced AGENTS.md cleanly right away
+        await writeProjectToLinkedFolder(handle, merged, true);
+        pushToast(
+          `Reloaded updates from ${handle.name}/${readRes.path} & refreshed docs`,
+          'info',
+        );
+      } finally {
+        isCheckingFolderRef.current = false;
+      }
+    },
+    [pushToast, writeProjectToLinkedFolder],
+  );
 
   // Load persisted state on mount
   useEffect(() => {
@@ -177,11 +563,39 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setStorageBackend(backend);
       setTheme(nextTheme);
 
+      const hashTarget =
+        typeof window !== 'undefined' ? parseDeepLinkHash(window.location.hash) : { projectRef: null, entityId: null };
+
       if (loaded.length > 0) {
         setProjects(loaded);
-        const target = loaded.find((p) => p.id === storedActiveId) ?? loaded[0];
+        let target = loaded.find((p) => p.id === storedActiveId) ?? loaded[0];
+        if (hashTarget.projectRef) {
+          const refLower = hashTarget.projectRef.toLowerCase();
+          const matched = loaded.find(
+            (p) => p.slug.toLowerCase() === refLower || p.id.toLowerCase() === refLower,
+          );
+          if (matched) target = matched;
+        }
         setActiveId(target.id);
         setSelectedIds(pickInitialSelection(target));
+
+        if (hashTarget.projectRef || hashTarget.entityId) {
+          applyDeepLink(hashTarget.projectRef, hashTarget.entityId, loaded);
+          if (typeof BroadcastChannel !== 'undefined') {
+            try {
+              const ch = channelRef.current ?? new BroadcastChannel(DEEP_LINK_CHANNEL);
+              ch.postMessage({
+                type: 'navigate',
+                projectRef: hashTarget.projectRef,
+                entityId: hashTarget.entityId,
+              });
+              if (ch !== channelRef.current) ch.close();
+            } catch {
+              // BroadcastChannel optional
+            }
+          }
+        }
+
         if (migratedCount > 0) {
           pushToast(
             `Upgraded ${migratedCount} project${migratedCount === 1 ? '' : 's'} to schema v${CURRENT_SCHEMA_VERSION}`,
@@ -193,21 +607,137 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setActiveId(null);
         setSelectedIds(EMPTY_SELECTION);
       }
+      initialDeepLinkDoneRef.current = true;
       setReady(true);
     })();
     return () => {
       cancelled = true;
     };
-  }, [pushToast]);
+  }, [applyDeepLink, pushToast]);
 
-  const activeProject = useMemo(() => {
-    if (!activeId) return null;
-    return projects.find((p) => p.id === activeId) ?? null;
-  }, [projects, activeId]);
+  // BroadcastChannel single-tab handoff + hashchange navigation
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(DEEP_LINK_CHANNEL);
+      channelRef.current = channel;
+      channel.onmessage = (ev: MessageEvent) => {
+        const data = ev.data as { type?: string; projectRef?: string | null; entityId?: string | null };
+        if (data?.type === 'navigate' && (data.projectRef || data.entityId)) {
+          applyDeepLink(data.projectRef ?? null, data.entityId ?? null);
+          try {
+            window.focus();
+          } catch {
+            // Browser may block programmatic focus
+          }
+        }
+      };
+    }
 
-  const project = activeProject ?? emptySentinel;
+    const onHashChange = () => {
+      if (!initialDeepLinkDoneRef.current) return;
+      const { projectRef, entityId } = parseDeepLinkHash(window.location.hash);
+      if (projectRef || entityId) {
+        applyDeepLink(projectRef, entityId);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      if (channel) {
+        channel.close();
+        channelRef.current = null;
+      }
+    };
+  }, [applyDeepLink]);
 
-  const traceIndex = useMemo(() => buildTraceabilityIndex(project), [project]);
+  // Keep URL hash updated with active project + highlighted entity
+  useEffect(() => {
+    if (!ready || !initialDeepLinkDoneRef.current || typeof window === 'undefined') return;
+    if (!activeProject) {
+      if (window.location.hash) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+      return;
+    }
+    const nextHash = buildEntityHash(activeProject.slug, selectedIds.highlightEntityId);
+    if (nextHash && window.location.hash !== nextHash) {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${nextHash}`);
+    }
+  }, [ready, activeProject?.slug, selectedIds.highlightEntityId, activeProject]);
+
+  // Inspect stored folder handle whenever active project changes
+  useEffect(() => {
+    if (!ready) return;
+    if (folderSyncTimerRef.current !== null) {
+      window.clearTimeout(folderSyncTimerRef.current);
+      folderSyncTimerRef.current = null;
+    }
+    pendingLocalSyncRef.current = false;
+    setFolderConflict(null);
+    setFolderError(null);
+
+    if (!activeId) {
+      folderHandleRef.current = null;
+      setFolderStatus('unlinked');
+      setFolderName(null);
+      setLastFolderSyncAt(null);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      const record = await getFolderHandle(activeId);
+      if (cancelled) return;
+      if (!record?.handle) {
+        folderHandleRef.current = null;
+        setFolderStatus('unlinked');
+        setFolderName(null);
+        setLastFolderSyncAt(null);
+        return;
+      }
+      const handle = record.handle as DirHandleLike;
+      folderHandleRef.current = handle;
+      setFolderName(record.folderName || handle.name || 'Linked folder');
+      folderMetaRef.current = { lastWrittenJson: '', lastModified: 0 };
+
+      const perm = await queryFolderPermission(handle);
+      if (cancelled) return;
+      if (perm === 'granted') {
+        setFolderStatus('linked');
+        await checkLinkedFolderForUpdates(handle, activeId, false);
+      } else {
+        setFolderStatus('needs-permission');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, activeId, checkLinkedFolderForUpdates]);
+
+  // Watch linked folder for external agent edits on focus / visibility / interval
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const poll = () => {
+      if (document.visibilityState === 'hidden') return;
+      const handle = folderHandleRef.current;
+      const currentId = activeIdRef.current;
+      if (!handle || !currentId) return;
+      if (folderStatusRef.current !== 'linked') return;
+      void checkLinkedFolderForUpdates(handle, currentId, false);
+    };
+
+    const timer = window.setInterval(poll, FOLDER_POLL_MS);
+    window.addEventListener('focus', poll);
+    document.addEventListener('visibilitychange', poll);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', poll);
+      document.removeEventListener('visibilitychange', poll);
+    };
+  }, [checkLinkedFolderForUpdates]);
 
   const scheduleSave = useCallback((nextProject: SlothSpecsProject) => {
     if (saveTimerRef.current !== null) {
@@ -216,13 +746,30 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
     saveTimerRef.current = window.setTimeout(() => {
       saveProject(nextProject)
         .then(() => {
-          setLastSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+          setLastSavedAt(nowTimeString());
         })
         .catch(() => {
           // Non-fatal; storage adapter already falls back
         });
     }, AUTOSAVE_MS);
   }, []);
+
+  const scheduleFolderSync = useCallback(
+    (nextProject: SlothSpecsProject) => {
+      const handle = folderHandleRef.current;
+      if (!handle || folderStatusRef.current !== 'linked') return;
+      pendingLocalSyncRef.current = true;
+      if (folderSyncTimerRef.current !== null) {
+        window.clearTimeout(folderSyncTimerRef.current);
+      }
+      folderSyncTimerRef.current = window.setTimeout(() => {
+        if (folderHandleRef.current === handle && activeIdRef.current === nextProject.id) {
+          void writeProjectToLinkedFolder(handle, nextProject, true);
+        }
+      }, FOLDER_AUTOSYNC_MS);
+    },
+    [writeProjectToLinkedFolder],
+  );
 
   const updateProject = useCallback(
     (updater: (prev: SlothSpecsProject) => SlothSpecsProject, opts?: UpdateOptions) => {
@@ -253,10 +800,11 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
         lastCoalesceRef.current = coalesceKey ? { key: coalesceKey, at: now } : null;
 
         scheduleSave(updated);
+        scheduleFolderSync(updated);
         return prevList.map((p) => (p.id === current.id ? updated : p));
       });
     },
-    [activeId, scheduleSave],
+    [activeId, scheduleSave, scheduleFolderSync],
   );
 
   const replaceActiveProject = useCallback(
@@ -270,11 +818,12 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
         }
         const stamped = { ...next, updatedAt: new Date().toISOString() };
         scheduleSave(stamped);
+        scheduleFolderSync(stamped);
         return prevList.map((p) => (p.id === activeId ? stamped : p));
       });
       setSelectedIds(pickInitialSelection(next));
     },
-    [activeId, scheduleSave],
+    [activeId, scheduleSave, scheduleFolderSync],
   );
 
   const undo = useCallback(() => {
@@ -289,11 +838,12 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
           setFuture((prevFuture) => [current, ...prevFuture.slice(0, MAX_HISTORY - 1)]);
         }
         scheduleSave(previous);
+        scheduleFolderSync(previous);
         return prevList.map((p) => (p.id === activeId ? previous : p));
       });
       return nextPast;
     });
-  }, [activeId, scheduleSave]);
+  }, [activeId, scheduleSave, scheduleFolderSync]);
 
   const redo = useCallback(() => {
     setFuture((prevFuture) => {
@@ -307,11 +857,12 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
           setPast((prevPast) => [...prevPast.slice(-(MAX_HISTORY - 1)), current]);
         }
         scheduleSave(next);
+        scheduleFolderSync(next);
         return prevList.map((p) => (p.id === activeId ? next : p));
       });
       return remaining;
     });
-  }, [activeId, scheduleSave]);
+  }, [activeId, scheduleSave, scheduleFolderSync]);
 
   // Global keyboard shortcuts: Undo/Redo and Quick Search
   useEffect(() => {
@@ -326,7 +877,6 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
         return;
       }
       if (key === 'z') {
-        // Leave native text input undo alone only if user hasn't shifted? Let app handle Undo/Redo unless inside text inputs with no history
         const target = e.target as HTMLElement | null;
         const isEditable =
           target &&
@@ -435,12 +985,20 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
       }
+      if (id === activeId && folderSyncTimerRef.current !== null) {
+        window.clearTimeout(folderSyncTimerRef.current);
+        folderSyncTimerRef.current = null;
+      }
       deleteProjectById(id).catch(() => {});
       setProjects(remaining);
       setPast([]);
       setFuture([]);
       if (id === activeId) {
         setFileHandle(null);
+        folderHandleRef.current = null;
+        setFolderStatus('unlinked');
+        setFolderName(null);
+        setFolderConflict(null);
       }
       if (remaining.length === 0) {
         setActiveId(null);
@@ -460,7 +1018,6 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const loadSampleProject = useCallback(() => {
     const sample = createSampleProject();
-    // Replace existing sample copy or add as a fresh project
     setProjects((prev) => [sample, ...prev]);
     setActiveId(sample.id);
     setPast([]);
@@ -470,7 +1027,7 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setActiveNav('overview');
     saveProject(sample).catch(() => {});
     setMeta(META_ACTIVE_PROJECT, sample.id).catch(() => {});
-    pushToast('Loaded sample project: FieldNote Sensor Hub', 'success');
+    pushToast('Loaded sample project: RustCalc', 'success');
   }, [pushToast]);
 
   const importProject = useCallback(
@@ -494,103 +1051,241 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
     [pushToast],
   );
 
-  const jumpToEntity = useCallback(
-    (rawId: string) => {
-      const id = rawId.trim();
-      if (!id) return;
-      if (id === 'OVERVIEW' || id.startsWith('ADR-')) {
-        setActiveNav('overview');
+  const getDeepLinkUrl = useCallback(
+    (entityId?: string) => {
+      const targetId = entityId ?? selectedIds.highlightEntityId ?? 'OVERVIEW';
+      return buildEntityDeepLink(project.slug || 'project', targetId, project.specAppUrl);
+    },
+    [project.slug, project.specAppUrl, selectedIds.highlightEntityId],
+  );
+
+  const bindAndSyncFolder = useCallback(
+    async (projectId: string, handle: DirHandleLike, target: SlothSpecsProject) => {
+      folderHandleRef.current = handle;
+      setFolderName(handle.name);
+      await saveFolderHandle(projectId, handle.name, handle);
+      await writeProjectToLinkedFolder(handle, target, false);
+    },
+    [writeProjectToLinkedFolder],
+  );
+
+  const linkProjectFolder = useCallback(async () => {
+    if (!activeProject) return;
+    const picked = await pickProjectFolder();
+    if (!picked.ok) {
+      if (!picked.cancelled) pushToast(picked.error, 'error');
+      return;
+    }
+    const readRes = await readProjectFromFolder(picked.handle);
+    if (!readRes.ok) {
+      pushToast(`Folder contains invalid spec JSON: ${readRes.error}`, 'error');
+      return;
+    }
+    if (readRes.exists) {
+      setPendingFolderLink({
+        handle: picked.handle,
+        folderName: picked.handle.name,
+        existingProject: readRes.project,
+        rawText: readRes.rawText,
+        lastModified: readRes.lastModified,
+        path: readRes.path,
+      });
+      return;
+    }
+    await bindAndSyncFolder(activeProject.id, picked.handle, activeProject);
+  }, [activeProject, bindAndSyncFolder, pushToast]);
+
+  const openProjectFromFolder = useCallback(async () => {
+    const picked = await pickProjectFolder();
+    if (!picked.ok) {
+      if (!picked.cancelled) pushToast(picked.error, 'error');
+      return;
+    }
+    const readRes = await readProjectFromFolder(picked.handle);
+    if (!readRes.ok) {
+      pushToast(`Failed to load folder: ${readRes.error}`, 'error');
+      return;
+    }
+    if (!readRes.exists) {
+      pushToast(`No docs/sloth-specs.json found in ${picked.handle.name}.`, 'warning');
+      return;
+    }
+    const normalized = normalizeProject(readRes.project);
+    const existing = projectsRef.current.find((p) => p.id === normalized.id || p.slug === normalized.slug);
+    const targetProject: SlothSpecsProject = existing
+      ? { ...normalized, id: existing.id }
+      : { ...normalized, id: makeProjectId() };
+
+    if (existing) {
+      setProjects((prev) => prev.map((p) => (p.id === existing.id ? targetProject : p)));
+    } else {
+      setProjects((prev) => [targetProject, ...prev]);
+    }
+    setActiveId(targetProject.id);
+    setPast([]);
+    setFuture([]);
+    setSelectedIds(pickInitialSelection(targetProject));
+    setActiveNav('overview');
+    saveProject(targetProject).catch(() => {});
+    setMeta(META_ACTIVE_PROJECT, targetProject.id).catch(() => {});
+    folderHandleRef.current = picked.handle;
+    setFolderName(picked.handle.name);
+    folderMetaRef.current = {
+      lastWrittenJson: readRes.rawText,
+      lastModified: readRes.lastModified,
+    };
+    await saveFolderHandle(targetProject.id, picked.handle.name, picked.handle);
+    await writeProjectToLinkedFolder(picked.handle, targetProject, true);
+    pushToast(`Opened "${targetProject.name}" from ${picked.handle.name}`, 'success');
+  }, [pushToast, writeProjectToLinkedFolder]);
+
+  const confirmPendingFolderLink = useCallback(
+    async (choice: 'load' | 'overwrite' | 'cancel') => {
+      const pending = pendingFolderLink;
+      setPendingFolderLink(null);
+      if (!pending || choice === 'cancel' || !activeProject) return;
+
+      if (choice === 'overwrite') {
+        await bindAndSyncFolder(activeProject.id, pending.handle, activeProject);
         return;
       }
-      if (id.startsWith('SCH-')) {
-        setSelectedIds((prev) => ({ ...prev, schemaId: id }));
-        setActiveNav('schemas');
-        return;
-      }
-      if (id.startsWith('RES-')) {
-        const resId = id.split('.')[0];
-        setSelectedIds((prev) => ({ ...prev, resourceId: resId }));
-        setActiveNav('resources');
-        return;
-      }
-      if (id.startsWith('ROLE-')) {
-        setSelectedIds((prev) => ({ ...prev, roleId: id }));
-        setActiveNav('roles');
-        return;
-      }
-      if (id.startsWith('FEAT-')) {
-        setSelectedIds((prev) => ({ ...prev, featureId: id, highlightReqId: null }));
-        setActiveNav('features');
-        return;
-      }
-      if (id.startsWith('REQ-')) {
-        const match = /^REQ-(\d+)\./.exec(id);
-        const featId = match ? `FEAT-${match[1]}` : null;
-        setSelectedIds((prev) => ({
-          ...prev,
-          featureId: featId ?? prev.featureId,
-          highlightReqId: id,
-        }));
-        setActiveNav('features');
-        return;
-      }
-      if (id.includes('/AREA-')) {
-        const [shlId, areaId] = id.split('/');
-        setSelectedIds((prev) => ({ ...prev, shellId: shlId, highlightAreaId: areaId }));
-        setUiuxTab('shells');
-        setActiveNav('uiux');
-        return;
-      }
-      if (id.startsWith('AREA-')) {
-        const shlId = traceIndex.areaToShell.get(id);
-        setSelectedIds((prev) => ({
-          ...prev,
-          shellId: shlId ?? prev.shellId,
-          highlightAreaId: id,
-        }));
-        setUiuxTab('shells');
-        setActiveNav('uiux');
-        return;
-      }
-      if (id.startsWith('SHL-')) {
-        setSelectedIds((prev) => ({ ...prev, shellId: id, highlightAreaId: null }));
-        setUiuxTab('shells');
-        setActiveNav('uiux');
-        return;
-      }
-      if (id.startsWith('CMP-')) {
-        setSelectedIds((prev) => ({ ...prev, componentId: id }));
-        setUiuxTab('components');
-        setActiveNav('uiux');
-        return;
-      }
-      if (id.startsWith('MOD-')) {
-        setSelectedIds((prev) => ({ ...prev, moduleId: id }));
-        setActiveNav('modules');
-        return;
-      }
-      if (id.startsWith('CLR-')) {
-        setDesignTab('palette');
-        setActiveNav('design');
-        return;
-      }
-      if (id.startsWith('TOK-')) {
-        setDesignTab('tokens');
-        setActiveNav('design');
-        return;
-      }
-      if (id.startsWith('RULE-')) {
-        setDesignTab('rules');
-        setActiveNav('design');
-        return;
-      }
-      if (id.startsWith('AST-')) {
-        setDesignTab('assets');
-        setActiveNav('design');
+
+      const loaded: SlothSpecsProject = {
+        ...normalizeProject(pending.existingProject),
+        id: activeProject.id,
+      };
+      setProjects((prev) => prev.map((p) => (p.id === activeProject.id ? loaded : p)));
+      setPast([]);
+      setFuture([]);
+      setSelectedIds(pickInitialSelection(loaded));
+      saveProject(loaded).catch(() => {});
+      folderMetaRef.current = {
+        lastWrittenJson: pending.rawText,
+        lastModified: pending.lastModified,
+      };
+      await bindAndSyncFolder(activeProject.id, pending.handle, loaded);
+    },
+    [pendingFolderLink, activeProject, bindAndSyncFolder],
+  );
+
+  const reconnectProjectFolder = useCallback(async () => {
+    const handle = folderHandleRef.current;
+    const currentId = activeIdRef.current;
+    if (!handle || !currentId) {
+      await linkProjectFolder();
+      return;
+    }
+    const perm = await requestFolderPermission(handle);
+    if (perm !== 'granted') {
+      setFolderStatus('needs-permission');
+      pushToast(`Permission to access "${handle.name}" was not granted.`, 'warning');
+      return;
+    }
+    setFolderStatus('linked');
+    setFolderError(null);
+    await checkLinkedFolderForUpdates(handle, currentId, false);
+    pushToast(`Reconnected to ${handle.name}`, 'success');
+  }, [linkProjectFolder, checkLinkedFolderForUpdates, pushToast]);
+
+  const syncFolderNow = useCallback(async () => {
+    const handle = folderHandleRef.current;
+    if (!handle || !activeProject) {
+      await linkProjectFolder();
+      return;
+    }
+    if (folderStatusRef.current === 'needs-permission') {
+      await reconnectProjectFolder();
+      return;
+    }
+    await writeProjectToLinkedFolder(handle, activeProject, false);
+  }, [activeProject, linkProjectFolder, reconnectProjectFolder, writeProjectToLinkedFolder]);
+
+  const reloadFolderNow = useCallback(async () => {
+    const handle = folderHandleRef.current;
+    const currentId = activeIdRef.current;
+    if (!handle || !currentId) return;
+    if (folderStatusRef.current === 'needs-permission') {
+      await reconnectProjectFolder();
+      return;
+    }
+    await checkLinkedFolderForUpdates(handle, currentId, true);
+  }, [reconnectProjectFolder, checkLinkedFolderForUpdates]);
+
+  const resolveFolderConflict = useCallback(
+    async (choice: 'disk' | 'local') => {
+      const conflict = folderConflict;
+      const handle = folderHandleRef.current;
+      const currentId = activeIdRef.current;
+      setFolderConflict(null);
+      if (!conflict || !handle || !currentId) return;
+
+      if (choice === 'disk') {
+        const merged: SlothSpecsProject = { ...conflict.project, id: currentId };
+        setProjects((prev) => prev.map((p) => (p.id === currentId ? merged : p)));
+        saveProject(merged).catch(() => {});
+        folderMetaRef.current = {
+          lastWrittenJson: conflict.rawText,
+          lastModified: conflict.lastModified,
+        };
+        pendingLocalSyncRef.current = false;
+        await writeProjectToLinkedFolder(handle, merged, true);
+        pushToast(`Kept disk changes from ${handle.name}/${conflict.path}`, 'info');
+      } else if (activeProject) {
+        await writeProjectToLinkedFolder(handle, activeProject, false);
       }
     },
-    [traceIndex],
+    [folderConflict, activeProject, writeProjectToLinkedFolder, pushToast],
   );
+
+  const unlinkProjectFolder = useCallback(async () => {
+    if (!activeId) return;
+    if (folderSyncTimerRef.current !== null) {
+      window.clearTimeout(folderSyncTimerRef.current);
+      folderSyncTimerRef.current = null;
+    }
+    pendingLocalSyncRef.current = false;
+    folderHandleRef.current = null;
+    await deleteFolderHandle(activeId);
+    setFolderStatus('unlinked');
+    setFolderName(null);
+    setFolderConflict(null);
+    setFolderError(null);
+    pushToast('Unlinked repo folder (project remains saved in browser)', 'info');
+  }, [activeId, pushToast]);
+
+  const ejectProjectFolder = useCallback(async (): Promise<boolean> => {
+    const handle = folderHandleRef.current;
+    if (!handle || !activeProject || !activeId) return false;
+    if (folderStatusRef.current === 'needs-permission') {
+      const perm = await requestFolderPermission(handle);
+      if (perm !== 'granted') {
+        pushToast('Permission required to eject from the linked folder.', 'warning');
+        return false;
+      }
+    }
+    try {
+      const res = await ejectSlothSpecsFromFolder(handle, activeProject);
+      if (folderSyncTimerRef.current !== null) {
+        window.clearTimeout(folderSyncTimerRef.current);
+        folderSyncTimerRef.current = null;
+      }
+      pendingLocalSyncRef.current = false;
+      folderHandleRef.current = null;
+      await deleteFolderHandle(activeId);
+      setFolderStatus('unlinked');
+      setFolderName(null);
+      setFolderConflict(null);
+      setFolderError(null);
+      pushToast(
+        `Ejected Sloth Specs from ${handle.name} (${res.removedJson ? 'removed docs/sloth-specs.json, ' : ''}updated AGENTS.md & ${res.writtenDocs} doc${res.writtenDocs === 1 ? '' : 's'})`,
+        'success',
+      );
+      return true;
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Eject failed.', 'error');
+      return false;
+    }
+  }, [activeProject, activeId, pushToast]);
 
   const value: ProjectStoreValue = {
     ready,
@@ -623,8 +1318,24 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
     undo,
     redo,
     jumpToEntity,
+    getDeepLinkUrl,
     fileHandle,
     setFileHandle,
+    folderStatus,
+    folderName,
+    lastFolderSyncAt,
+    folderError,
+    folderConflict,
+    pendingFolderLink,
+    linkProjectFolder,
+    openProjectFromFolder,
+    confirmPendingFolderLink,
+    reconnectProjectFolder,
+    syncFolderNow,
+    reloadFolderNow,
+    resolveFolderConflict,
+    unlinkProjectFolder,
+    ejectProjectFolder,
     searchOpen,
     setSearchOpen,
     lastSavedAt,

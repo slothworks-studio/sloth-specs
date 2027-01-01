@@ -11,6 +11,7 @@ import {
 import { MentionTextarea } from '../components/common/MentionInput';
 import { MarkdownText } from '../components/common/MarkdownText';
 import { EntityBadge } from '../components/common/EntityBadge';
+import { CopyLinkButton } from '../components/common/CopyLinkButton';
 import { Select } from '../components/common/Select';
 import { EditorDrawer } from '../components/common/EditorDrawer';
 import { ReadOnlyTextCard } from '../components/common/ReadOnlyTextCard';
@@ -301,7 +302,7 @@ export const OverviewView: React.FC = () => {
           <div>
             <h2 className="text-sm font-semibold">Start fast with a realistic sample architecture</h2>
             <p className="text-xs qs-muted mt-0.5">
-              Load <strong>FieldNote Sensor Hub</strong> (4 schemas, 2 resources, 2 roles, 3 features, 2 shells, 5 components, 2 modules) to explore traceability, click-through wireframes, and exports immediately.
+              Load <strong>RustCalc</strong> (3 schemas, 2 resources, 1 role, 4 features, 2 pages, 4 scripts, 2 shells, 4 components, 2 modules) to explore traceability, deep links, click-through wireframes, and exports immediately.
             </p>
           </div>
           <button type="button" onClick={loadSampleProject} className="qs-btn qs-btn-primary">
@@ -620,6 +621,7 @@ export const OverviewView: React.FC = () => {
                   style={dragItem.style}
                   data-dragging={dragItem['data-dragging']}
                   data-adr-card={adr.id}
+                  data-entity-target={adr.id}
                   role="button"
                   tabIndex={0}
                   onClick={() => setDrawerTarget({ kind: 'adr', id: adr.id })}
@@ -641,6 +643,7 @@ export const OverviewView: React.FC = () => {
                       <div className="flex flex-wrap items-center gap-2 min-w-0">
                         <span className="text-sm font-semibold truncate">{adr.title || 'Untitled Decision'}</span>
                         <EntityBadge id={adr.id} idOnly size="xs" />
+                        <CopyLinkButton entityId={adr.id} />
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs leading-relaxed">
                         <div className="space-y-0.5 min-w-0">

@@ -9,7 +9,7 @@ import type {
 } from './traceabilityTypes';
 
 export const MENTION_REGEX =
-  /@((?:SCH|RES|ROLE|FEAT|SHL|CMP|MOD|ADR|CLR|TOK|RULE|AST)-\d+(?:\.[A-Za-z0-9_]+)?|REQ-\d+\.\d+)/g;
+  /@((?:SCH|RES|ROLE|FEAT|SHL|CMP|MOD|ADR|CLR|TOK|RULE|AST|DOC|SCR)-\d+(?:\.[A-Za-z0-9_]+)?|REQ-\d+\.\d+)/g;
 
 export interface MentionSegment {
   type: 'text' | 'mention';
@@ -82,6 +82,8 @@ export function getEntityKindFromId(id: string): EntityKind {
   if (id.startsWith('TOK-')) return 'token';
   if (id.startsWith('RULE-')) return 'design_rule';
   if (id.startsWith('AST-')) return 'asset';
+  if (id.startsWith('DOC-')) return 'page';
+  if (id.startsWith('SCR-')) return 'script';
   return 'unknown';
 }
 
@@ -165,6 +167,12 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
     for (const asset of ds.assets) {
       entityMap.set(asset.id, { id: asset.id, kind: 'asset', title: asset.title });
     }
+  }
+  for (const page of project.pages ?? []) {
+    entityMap.set(page.id, { id: page.id, kind: 'page', title: page.title || page.id });
+  }
+  for (const script of project.scripts ?? []) {
+    entityMap.set(script.id, { id: script.id, kind: 'script', title: script.name || script.id });
   }
 
   const recordEdge = (
@@ -415,6 +423,14 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
     for (const asset of ds.assets) {
       scanMentions(asset.id, 'asset', asset.title, asset.notes, 'notes');
     }
+  }
+
+  // 9c. Scan Additional Pages & Scripts for @ID mentions
+  for (const page of project.pages ?? []) {
+    scanMentions(page.id, 'page', page.title || page.id, page.content, 'content');
+  }
+  for (const script of project.scripts ?? []) {
+    scanMentions(script.id, 'script', script.name || script.id, script.notes, 'notes');
   }
 
   // 10. Automated Health Audit (7 rules from docs/spec.md Section 7)

@@ -1,0 +1,534 @@
+import type { SlothSpecsProject } from '../model/types';
+import { validateProjectJson } from '../model/ids';
+import {
+  ejectAgentsMdContent,
+  generateWikiFiles,
+  mergeManagedAgentsMd,
+  type WikiExportOptions,
+} from '../engine/exporters';
+import { dataUrlToBytes } from '../engine/designSystem';
+
+export const CANONICAL_SPEC_PATH = 'docs/sloth-specs.json';
+const FALLBACK_SPEC_PATH = 'sloth-specs.json';
+const MANAGED_CLEANUP_DIRS = ['docs/features', 'docs/pages', 'docs/wireframes'] as const;
+
+export interface WritableStreamLike {
+  write: (data: string | Uint8Array | ArrayBuffer | Blob) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+export interface FileHandleLike {
+  kind: 'file';
+  name: string;
+  getFile: () => Promise<{ text: () => Promise<string>; arrayBuffer: () => Promise<ArrayBuffer>; lastModified: number; size: number }>;
+  createWritable: () => Promise<WritableStreamLike>;
+}
+
+export interface DirHandleLike {
+  kind: 'directory';
+  name: string;
+  getFileHandle: (name: string, opts?: { create?: boolean }) => Promise<FileHandleLike>;
+  getDirectoryHandle: (name: string, opts?: { create?: boolean }) => Promise<DirHandleLike>;
+  removeEntry: (name: string, opts?: { recursive?: boolean }) => Promise<void>;
+  entries?: () => AsyncIterable<[string, DirHandleLike | FileHandleLike]>;
+  queryPermission?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+  requestPermission?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+}
+
+interface DirPickerWindow {
+  showDirectoryPicker?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<DirHandleLike>;
+}
+
+export function supportsDirectoryAccess(): boolean {
+  if (typeof window === 'undefined') return false;
+  return typeof (window as unknown as DirPickerWindow).showDirectoryPicker === 'function';
+}
+
+export async function pickProjectFolder(): Promise<
+  { ok: true; handle: DirHandleLike } | { ok: false; error: string; cancelled?: boolean }
+> {
+  const w = window as unknown as DirPickerWindow;
+  if (typeof w.showDirectoryPicker !== 'function') {
+    return {
+      ok: false,
+      error: 'Directory sync requires a Chromium browser with File System Access API support.',
+    };
+  }
+  try {
+    const handle = await w.showDirectoryPicker({ mode: 'readwrite' });
+    return { ok: true, handle };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return { ok: false, error: 'Cancelled', cancelled: true };
+    }
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to open folder.' };
+  }
+}
+
+export async function queryFolderPermission(
+  handle: DirHandleLike,
+): Promise<'granted' | 'denied' | 'prompt'> {
+  if (typeof handle.queryPermission !== 'function') return 'granted';
+  try {
+    return await handle.queryPermission({ mode: 'readwrite' });
+  } catch {
+    return 'prompt';
+  }
+}
+
+export async function requestFolderPermission(
+  handle: DirHandleLike,
+): Promise<'granted' | 'denied' | 'prompt'> {
+  if (typeof handle.requestPermission !== 'function') return 'granted';
+  try {
+    return await handle.requestPermission({ mode: 'readwrite' });
+  } catch {
+    return 'denied';
+  }
+}
+
+function splitPath(relPath: string): { dirs: string[]; filename: string } {
+  const parts = relPath.split('/').filter(Boolean);
+  const filename = parts.pop() ?? '';
+  return { dirs: parts, filename };
+}
+
+function isNotFoundError(err: unknown): boolean {
+  return Boolean(
+    err &&
+      typeof err === 'object' &&
+      'name' in err &&
+      (err as { name?: string }).name === 'NotFoundError',
+  );
+}
+
+async function resolveDir(
+  root: DirHandleLike,
+  dirs: string[],
+  create: boolean,
+): Promise<DirHandleLike | null> {
+  let curr = root;
+  for (const part of dirs) {
+    try {
+      curr = await curr.getDirectoryHandle(part, { create });
+    } catch (err) {
+      if (!create && isNotFoundError(err)) return null;
+      throw err;
+    }
+  }
+  return curr;
+}
+
+async function getOptionalFileHandle(
+  root: DirHandleLike,
+  relPath: string,
+): Promise<FileHandleLike | null> {
+  const { dirs, filename } = splitPath(relPath);
+  const dir = await resolveDir(root, dirs, false);
+  if (!dir) return null;
+  try {
+    return await dir.getFileHandle(filename, { create: false });
+  } catch (err) {
+    if (isNotFoundError(err)) return null;
+    throw err;
+  }
+}
+
+async function readTextFile(root: DirHandleLike, relPath: string): Promise<{ text: string; lastModified: number } | null> {
+  const fh = await getOptionalFileHandle(root, relPath);
+  if (!fh) return null;
+  const file = await fh.getFile();
+  return { text: await file.text(), lastModified: file.lastModified };
+}
+
+async function readBinaryFile(root: DirHandleLike, relPath: string): Promise<Uint8Array | null> {
+  const fh = await getOptionalFileHandle(root, relPath);
+  if (!fh) return null;
+  const file = await fh.getFile();
+  return new Uint8Array(await file.arrayBuffer());
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+async function writeTextFileIfChanged(
+  root: DirHandleLike,
+  relPath: string,
+  content: string,
+): Promise<{ wrote: boolean; lastModified: number }> {
+  const existing = await readTextFile(root, relPath);
+  if (existing && existing.text === content) {
+    return { wrote: false, lastModified: existing.lastModified };
+  }
+  const { dirs, filename } = splitPath(relPath);
+  const dir = await resolveDir(root, dirs, true);
+  if (!dir) throw new Error(`Unable to create directory for ${relPath}`);
+  const fh = await dir.getFileHandle(filename, { create: true });
+  const writable = await fh.createWritable();
+  await writable.write(content);
+  await writable.close();
+  const file = await fh.getFile();
+  return { wrote: true, lastModified: file.lastModified };
+}
+
+async function writeBinaryFileIfChanged(
+  root: DirHandleLike,
+  relPath: string,
+  bytes: Uint8Array,
+): Promise<{ wrote: boolean }> {
+  const existing = await readBinaryFile(root, relPath);
+  if (existing && bytesEqual(existing, bytes)) {
+    return { wrote: false };
+  }
+  const { dirs, filename } = splitPath(relPath);
+  const dir = await resolveDir(root, dirs, true);
+  if (!dir) throw new Error(`Unable to create directory for ${relPath}`);
+  const fh = await dir.getFileHandle(filename, { create: true });
+  const writable = await fh.createWritable();
+  await writable.write(bytes);
+  await writable.close();
+  return { wrote: true };
+}
+
+async function removeOptionalFile(root: DirHandleLike, relPath: string): Promise<boolean> {
+  const { dirs, filename } = splitPath(relPath);
+  const dir = await resolveDir(root, dirs, false);
+  if (!dir) return false;
+  try {
+    await dir.getFileHandle(filename, { create: false });
+  } catch (err) {
+    if (isNotFoundError(err)) return false;
+    throw err;
+  }
+  await dir.removeEntry(filename);
+  return true;
+}
+
+export type ReadFolderResult =
+  | {
+      ok: true;
+      exists: false;
+      path: typeof CANONICAL_SPEC_PATH;
+    }
+  | {
+      ok: true;
+      exists: true;
+      path: string;
+      project: SlothSpecsProject;
+      rawText: string;
+      lastModified: number;
+      migrated: boolean;
+      fromVersion: number;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export async function readProjectFromFolder(dirHandle: DirHandleLike): Promise<ReadFolderResult> {
+  try {
+    let path = CANONICAL_SPEC_PATH;
+    let found = await readTextFile(dirHandle, CANONICAL_SPEC_PATH);
+    if (!found) {
+      const fallback = await readTextFile(dirHandle, FALLBACK_SPEC_PATH);
+      if (fallback) {
+        path = FALLBACK_SPEC_PATH;
+        found = fallback;
+      }
+    }
+    if (!found) {
+      return { ok: true, exists: false, path: CANONICAL_SPEC_PATH };
+    }
+    const parsed = JSON.parse(found.text) as unknown;
+    const validated = validateProjectJson(parsed);
+    if (!validated.ok) {
+      return { ok: false, error: `${path}: ${validated.error}` };
+    }
+    return {
+      ok: true,
+      exists: true,
+      path,
+      project: validated.project,
+      rawText: found.text,
+      lastModified: found.lastModified,
+      migrated: validated.migrated,
+      fromVersion: validated.fromVersion,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to read project from folder.',
+    };
+  }
+}
+
+export interface SyncFolderResult {
+  writtenCount: number;
+  skippedCount: number;
+  removedCount: number;
+  jsonText: string;
+  lastModified: number;
+}
+
+export async function syncProjectToFolder(
+  dirHandle: DirHandleLike,
+  project: SlothSpecsProject,
+  options?: WikiExportOptions,
+): Promise<SyncFolderResult> {
+  const wikiFiles = generateWikiFiles(project, options);
+  const expectedPaths = new Set(wikiFiles.map((f) => f.path));
+
+  let writtenCount = 0;
+  let skippedCount = 0;
+  let removedCount = 0;
+  let jsonText = '';
+  let lastModified = Date.now();
+
+  for (const file of wikiFiles) {
+    if (file.path === 'AGENTS.md') {
+      const existing = await readTextFile(dirHandle, 'AGENTS.md');
+      const merged = mergeManagedAgentsMd(existing?.text, file.content);
+      const res = await writeTextFileIfChanged(dirHandle, 'AGENTS.md', merged);
+      if (res.wrote) writtenCount += 1;
+      else skippedCount += 1;
+      continue;
+    }
+
+    if (file.kind === 'binary' && file.dataUrl) {
+      const res = await writeBinaryFileIfChanged(dirHandle, file.path, dataUrlToBytes(file.dataUrl));
+      if (res.wrote) writtenCount += 1;
+      else skippedCount += 1;
+      continue;
+    }
+
+    const res = await writeTextFileIfChanged(dirHandle, file.path, file.content);
+    if (res.wrote) writtenCount += 1;
+    else skippedCount += 1;
+
+    if (file.path === CANONICAL_SPEC_PATH) {
+      jsonText = file.content;
+      lastModified = res.lastModified;
+    }
+  }
+
+  // Clean up stale renamed generated files inside managed output subdirectories
+  for (const dirPath of MANAGED_CLEANUP_DIRS) {
+    const dir = await resolveDir(dirHandle, dirPath.split('/'), false);
+    if (!dir || typeof dir.entries !== 'function') continue;
+    const toRemove: string[] = [];
+    for await (const [name, entry] of dir.entries()) {
+      if (entry.kind !== 'file') continue;
+      const fullPath = `${dirPath}/${name}`;
+      if (!expectedPaths.has(fullPath) && (name.endsWith('.md') || name.endsWith('.svg'))) {
+        toRemove.push(name);
+      }
+    }
+    for (const staleName of toRemove) {
+      await dir.removeEntry(staleName);
+      removedCount += 1;
+    }
+  }
+
+  return {
+    writtenCount,
+    skippedCount,
+    removedCount,
+    jsonText,
+    lastModified,
+  };
+}
+
+export interface EjectFolderResult {
+  removedJson: boolean;
+  updatedAgentsMd: boolean;
+  writtenDocs: number;
+}
+
+export async function ejectSlothSpecsFromFolder(
+  dirHandle: DirHandleLike,
+  project: SlothSpecsProject,
+): Promise<EjectFolderResult> {
+  const standaloneFiles = generateWikiFiles(project, {
+    standalone: true,
+    includeCanonicalJson: false,
+  });
+
+  let writtenDocs = 0;
+  let updatedAgentsMd = false;
+
+  for (const file of standaloneFiles) {
+    if (file.path === 'AGENTS.md') {
+      const existing = await readTextFile(dirHandle, 'AGENTS.md');
+      const ejected = ejectAgentsMdContent(existing?.text, project);
+      const res = await writeTextFileIfChanged(dirHandle, 'AGENTS.md', ejected);
+      updatedAgentsMd = res.wrote;
+      continue;
+    }
+    if (file.kind === 'binary' && file.dataUrl) {
+      const res = await writeBinaryFileIfChanged(dirHandle, file.path, dataUrlToBytes(file.dataUrl));
+      if (res.wrote) writtenDocs += 1;
+      continue;
+    }
+    const res = await writeTextFileIfChanged(dirHandle, file.path, file.content);
+    if (res.wrote) writtenDocs += 1;
+  }
+
+  const removedCanonical = await removeOptionalFile(dirHandle, CANONICAL_SPEC_PATH);
+  const removedFallback = await removeOptionalFile(dirHandle, FALLBACK_SPEC_PATH);
+
+  return {
+    removedJson: removedCanonical || removedFallback,
+    updatedAgentsMd,
+    writtenDocs,
+  };
+}
+
+export interface MemoryDirHandle extends DirHandleLike {
+  dumpTextFiles: () => Record<string, string>;
+  seedTextFile: (relPath: string, content: string, lastModified?: number) => void;
+}
+
+/**
+ * In-memory DirHandleLike implementation for deterministic unit testing.
+ */
+export function createMemoryDirHandle(name = 'mock-repo'): MemoryDirHandle {
+  const dirs = new Map<string, MemoryDirHandle>();
+  const files = new Map<string, { bytes: Uint8Array; lastModified: number }>();
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let tick = 1000;
+
+  const makeFileHandle = (filename: string): FileHandleLike => ({
+    kind: 'file',
+    name: filename,
+    async getFile() {
+      const entry = files.get(filename);
+      if (!entry) {
+        const err = new Error(`Not found: ${filename}`);
+        err.name = 'NotFoundError';
+        throw err;
+      }
+      const copy = entry.bytes.slice();
+      return {
+        lastModified: entry.lastModified,
+        size: copy.byteLength,
+        async text() {
+          return decoder.decode(copy);
+        },
+        async arrayBuffer() {
+          return copy.buffer.slice(copy.byteOffset, copy.byteOffset + copy.byteLength);
+        },
+      };
+    },
+    async createWritable() {
+      const chunks: Uint8Array[] = [];
+      return {
+        async write(data) {
+          if (typeof data === 'string') {
+            chunks.push(encoder.encode(data));
+          } else if (data instanceof Uint8Array) {
+            chunks.push(data.slice());
+          } else if (data instanceof ArrayBuffer) {
+            chunks.push(new Uint8Array(data.slice(0)));
+          } else if (typeof Blob !== 'undefined' && data instanceof Blob) {
+            chunks.push(new Uint8Array(await data.arrayBuffer()));
+          }
+        },
+        async close() {
+          const total = chunks.reduce((sum, c) => sum + c.length, 0);
+          const merged = new Uint8Array(total);
+          let offset = 0;
+          for (const c of chunks) {
+            merged.set(c, offset);
+            offset += c.length;
+          }
+          tick += 1000;
+          files.set(filename, { bytes: merged, lastModified: tick });
+        },
+      };
+    },
+  });
+
+  const handle: MemoryDirHandle = {
+    kind: 'directory',
+    name,
+    async getFileHandle(filename, opts) {
+      if (!files.has(filename)) {
+        if (!opts?.create) {
+          const err = new Error(`Not found: ${filename}`);
+          err.name = 'NotFoundError';
+          throw err;
+        }
+        tick += 1000;
+        files.set(filename, { bytes: new Uint8Array(), lastModified: tick });
+      }
+      return makeFileHandle(filename);
+    },
+    async getDirectoryHandle(dirname, opts) {
+      let sub = dirs.get(dirname);
+      if (!sub) {
+        if (!opts?.create) {
+          const err = new Error(`Not found: ${dirname}`);
+          err.name = 'NotFoundError';
+          throw err;
+        }
+        sub = createMemoryDirHandle(dirname);
+        dirs.set(dirname, sub);
+      }
+      return sub;
+    },
+    async removeEntry(entryName) {
+      if (!files.delete(entryName) && !dirs.delete(entryName)) {
+        const err = new Error(`Not found: ${entryName}`);
+        err.name = 'NotFoundError';
+        throw err;
+      }
+    },
+    async *entries() {
+      for (const [k, v] of dirs.entries()) {
+        yield [k, v];
+      }
+      for (const k of files.keys()) {
+        yield [k, makeFileHandle(k)];
+      }
+    },
+    dumpTextFiles() {
+      const out: Record<string, string> = {};
+      for (const [k, v] of files.entries()) {
+        out[k] = decoder.decode(v.bytes);
+      }
+      for (const [dName, dHandle] of dirs.entries()) {
+        for (const [subPath, subText] of Object.entries(dHandle.dumpTextFiles())) {
+          out[`${dName}/${subPath}`] = subText;
+        }
+      }
+      return out;
+    },
+    seedTextFile(relPath, content, lastModified) {
+      const { dirs: pathDirs, filename } = splitPath(relPath);
+      if (pathDirs.length > 0) {
+        const [head, ...rest] = pathDirs;
+        let sub = dirs.get(head);
+        if (!sub) {
+          sub = createMemoryDirHandle(head);
+          dirs.set(head, sub);
+        }
+        const remaining = rest.length > 0 ? `${rest.join('/')}/${filename}` : filename;
+        sub.seedTextFile(remaining, content, lastModified);
+        return;
+      }
+      tick += 1000;
+      files.set(filename, {
+        bytes: encoder.encode(content),
+        lastModified: lastModified ?? tick,
+      });
+    },
+  };
+
+  return handle;
+}

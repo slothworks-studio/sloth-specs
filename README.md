@@ -21,17 +21,17 @@ Author data schemas, external resources, user roles, nested features & requireme
 
 ## Key Features
 
-- **Unified Traceability & `@ID` Engine:** Stable, never-reused IDs (`SCH-01`, `RES-01.fn`, `ROLE-01`, `FEAT-01`, `REQ-01.1`, `SHL-01`, `CMP-01`, `MOD-01`, `ADR-01`, `CLR-01`, `TOK-01`, `RULE-01`, `AST-01`) with inline `@` autocomplete, clickable badges, Quick Search (`Ctrl/Cmd+K`), and live **Used by** backlinks.
+- **Unified Traceability & `@ID` Engine:** Stable, never-reused IDs (`SCH-01`, `RES-01.fn`, `ROLE-01`, `FEAT-01`, `REQ-01.1`, `SHL-01`, `CMP-01`, `MOD-01`, `ADR-01`, `CLR-01`, `TOK-01`, `RULE-01`, `AST-01`, `DOC-01`, `SCR-01`) with inline `@` autocomplete, clickable badges, deep links (`#p=<slug>&id=<ID>`), Quick Search (`Ctrl/Cmd+K`), and live **Used by** backlinks.
 - **Interactive System, Schema & Module Graphs:** Pan, zoom, auto-layout, filter by node type, inspect relationships (including `slot` embedding and 1-level sub-features), and jump directly to edit any node.
 - **Structured Specs Without Bloat:**
-  - **Overview:** Flexible bulleted tech stack and cross-cutting concerns, non-negotiables, and ADRs.
+  - **Overview, Terminology, Pages & Scripts:** Flexible bulleted tech stack/cross-cutting concerns, ADRs, standalone Glossary, catch-all Markdown **Pages** (`DOC-XX`), and free-form **Scripts & Utilities** (`SCR-XX`) with 1-click Copy command buttons.
   - **Schemas:** Tabular `TypeRef` editor with `ref(SCH-XX)` (reference-only, never duplicated sub-objects).
   - **Resources & Roles:** External APIs/hardware/services with typed function inputs/returns, plus persona boundaries.
   - **Features & Requirements:** 3-pane editor with optional 1-level Sub-Features, Requirement tags/virtual groups, and `Group by Tag`.
 - **Equal-Square Grid Wireframes & Click-Through Preview:** Unified `PointerEvents` (`touch-action: none`) for mouse, finger touch, and stylus across `sm` (`12×8`), `md` (`16×10`), and `lg` (`24×15`) densities, with component `slot` nesting, linked mockup assets, live swap/shell-switch/modal/resource-call preview, and an Active Trace drawer.
 - **Flat Design System & Reference Mockups:** Light/dark color palette with live WCAG contrast badges, custom CSS token table + `:root`/`.dark` CSS generator, bulleted design rules, and uploadable SVG/PNG/JPG/WebP/GIF assets with Lightbox preview.
 - **Traceability Health Audit:** 7 automated audit rules catching broken refs, orphan schemas, unbacked features/reqs, unmounted components, unpackaged entities, unused roles, and empty modules — with one-click jump-to-fix.
-- **Agent-Ready Export Studio:** Deterministic SVG wireframes and architecture graphs, clean binary/SVG asset files, Mermaid fenced blocks inside Markdown, a structured Wiki ZIP bundle (`AGENTS.md`, `docs/*`), and Combined Single-File Markdown.
+- **Agent-Ready Export Studio, Folder Sync & Eject:** Interactive rendered Markdown wiki preview (clickable internal links, inline SVGs, Back/Forward navigation, `Preview`/`Raw` toggle), optional Chromium repo folder binding syncing `docs/sloth-specs.json` + managed `AGENTS.md` markers live, one-time **Eject** to plain standalone docs, deterministic SVG wireframes/graphs, Wiki ZIP bundle, and Combined Single-File Markdown.
 
 ---
 

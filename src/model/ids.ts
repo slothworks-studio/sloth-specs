@@ -28,7 +28,9 @@ export type IdPrefix =
   | 'CLR'
   | 'TOK'
   | 'RULE'
-  | 'AST';
+  | 'AST'
+  | 'DOC'
+  | 'SCR';
 
 export function pad2(n: number): string {
   return String(n).padStart(2, '0');

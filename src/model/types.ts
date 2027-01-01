@@ -267,7 +267,7 @@ export interface CrossCuttingEntry {
 }
 
 export const MIN_SUPPORTED_SCHEMA_VERSION = 1 as const;
-export const CURRENT_SCHEMA_VERSION = 2 as const;
+export const CURRENT_SCHEMA_VERSION = 3 as const;
 export type SchemaVersion = typeof CURRENT_SCHEMA_VERSION;
 
 export interface ProjectOverview {
@@ -391,15 +391,34 @@ export interface TerminologyEntry {
   meaning: string;
 }
 
+export interface DocPageDef {
+  id: string;                  // 'DOC-01'
+  title: string;
+  summary: string;
+  content: string;             // Markdown, supports @ID mentions
+}
+
+export interface ScriptDef {
+  id: string;                  // 'SCR-01'
+  name: string;
+  usage: string;               // free-text, NO enum/dropdown
+  command: string;
+  parameters?: string;
+  notes: string;               // Markdown, supports @ID mentions
+}
+
 export interface SlothSpecsProject {
   schemaVersion: SchemaVersion;
   id: string;
   name: string;
   slug: string;
   updatedAt: string;
+  specAppUrl?: string;
   counters: Record<string, number>; // monotonic counters per ID prefix so deleted IDs are never reused
   overview: ProjectOverview;
   terminology?: TerminologyEntry[];
+  pages?: DocPageDef[];
+  scripts?: ScriptDef[];
   schemas: SchemaDef[];
   resources: ResourceDef[];
   roles: RoleDef[];
@@ -413,6 +432,8 @@ export interface SlothSpecsProject {
 export type NavSection =
   | 'overview'
   | 'terminology'
+  | 'pages'
+  | 'scripts'
   | 'graph'
   | 'schemas'
   | 'resources'

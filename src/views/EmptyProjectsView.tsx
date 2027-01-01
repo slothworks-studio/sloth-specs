@@ -1,18 +1,26 @@
 import React, { useRef, useState } from 'react';
-import { FolderOpen, Plus, Sparkles, Upload } from 'lucide-react';
+import { FolderOpen, FolderSync, Plus, Sparkles, Upload } from 'lucide-react';
 import { useProjectStore } from '../store/ProjectStoreContext';
 import {
   importProjectJsonFile,
   openProjectFromFile,
   supportsFileSystemAccess,
 } from '../store/storage';
+import { supportsDirectoryAccess } from '../store/folderSync';
 
 export const EmptyProjectsView: React.FC = () => {
-  const { createProject, loadSampleProject, importProject, setFileHandle, pushToast } =
-    useProjectStore();
+  const {
+    createProject,
+    loadSampleProject,
+    importProject,
+    setFileHandle,
+    openProjectFromFolder,
+    pushToast,
+  } = useProjectStore();
   const [name, setName] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const hasFsAccess = supportsFileSystemAccess();
+  const hasDirAccess = supportsDirectoryAccess();
 
   const handleCreate = () => {
     createProject(name.trim() || 'Untitled Spec');
@@ -51,7 +59,9 @@ export const EmptyProjectsView: React.FC = () => {
           </div>
           <h1 className="text-xl font-bold tracking-tight">No specs yet</h1>
           <p className="text-xs sm:text-sm qs-muted">
-            Create a blank specification, load the sample <strong>FieldNote Sensor Hub</strong> project, or import an existing <code className="font-mono">.slothspecs.json</code> (or legacy <code className="font-mono">.quickspecs.json</code>) file.
+            Create a blank specification, load the sample <strong>RustCalc</strong> project, open a
+            linked repo folder, or import an existing <code className="font-mono">.slothspecs.json</code>{' '}
+            (or legacy <code className="font-mono">.quickspecs.json</code>) file.
           </p>
         </div>
 
@@ -108,6 +118,17 @@ export const EmptyProjectsView: React.FC = () => {
             <button type="button" onClick={handleOpenLocalFile} className="qs-btn">
               <FolderOpen className="w-4 h-4" />
               Open Local File
+            </button>
+          )}
+
+          {hasDirAccess && (
+            <button
+              type="button"
+              onClick={() => void openProjectFromFolder()}
+              className="qs-btn"
+            >
+              <FolderSync className="w-4 h-4" />
+              Open Repo Folder
             </button>
           )}
         </div>

@@ -63,10 +63,11 @@ export const QuickHelpModal: React.FC<QuickHelpModalProps> = ({ open, onClose })
               Suggested Workflow
             </h3>
             <p>
-              <strong>Overview</strong> (summary, tech stack, ADRs) → <strong>Schemas, Resources &amp; Roles</strong> →{' '}
+              <strong>Overview</strong> (summary, tech stack, ADRs) → <strong>Terminology, Pages &amp; Scripts</strong> →{' '}
+              <strong>Schemas, Resources &amp; Roles</strong> →{' '}
               <strong>Features &amp; Requirements</strong> (1-level sub-features + tags) →{' '}
               <strong>UI / UX &amp; Design System</strong> (square-grid wireframes, slot nesting, palette, tokens, mockups) →{' '}
-              <strong>Module Map &amp; Health</strong> → <strong>Export Studio</strong> (Wiki ZIP, SVGs, or single-file Markdown).
+              <strong>Module Map &amp; Health</strong> → <strong>Export Studio</strong> (interactive wiki preview, repo folder sync, Eject, or ZIP/Markdown).
             </p>
           </section>
 
@@ -78,7 +79,7 @@ export const QuickHelpModal: React.FC<QuickHelpModalProps> = ({ open, onClose })
               Type <code className="font-mono px-1 rounded qs-surface-2">@</code> inside descriptions, requirements, ADRs, or design rules to insert clickable cross-references that feed live <strong>Used by</strong> backlinks, graphs, and Health checks:
             </p>
             <div className="flex flex-wrap gap-1.5 font-mono text-[11px]">
-              {['@SCH-01', '@RES-01.fn', '@ROLE-01', '@FEAT-01', '@REQ-01.1', '@SHL-01', '@CMP-01', '@MOD-01', '@RULE-01', '@AST-01'].map((tok) => (
+              {['@SCH-01', '@RES-01.fn', '@ROLE-01', '@FEAT-01', '@REQ-01.1', '@SHL-01', '@CMP-01', '@MOD-01', '@RULE-01', '@AST-01', '@DOC-01', '@SCR-01'].map((tok) => (
                 <span key={tok} className="px-2 py-0.5 rounded border qs-border-subtle qs-surface-2">
                   {tok}
                 </span>
@@ -125,7 +126,8 @@ export const QuickHelpModal: React.FC<QuickHelpModalProps> = ({ open, onClose })
               <code className="font-mono">file://</code> copy keep separate storage). Use{' '}
               <strong>Export / Import <code className="font-mono">.slothspecs.json</code></strong> (legacy{' '}
               <code className="font-mono">.quickspecs.json</code> files also open) or Chromium&apos;s{' '}
-              <strong>Open / Save</strong> buttons to back up and transfer projects across devices.
+              <strong>Open / Save</strong> buttons to back up and transfer projects across devices. On Chromium browsers, you can also <strong>Link Repo Folder</strong> to sync{' '}
+              <code className="font-mono">docs/sloth-specs.json</code>, generated docs, and deep links (<code className="font-mono">#p=&lt;slug&gt;&amp;id=&lt;ID&gt;</code>) directly inside a Git repository.
             </p>
           </section>
         </div>

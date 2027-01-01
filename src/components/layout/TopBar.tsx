@@ -4,17 +4,20 @@ import {
   Copy,
   Download,
   FolderOpen,
+  FolderSync,
   HelpCircle,
   Menu,
   Moon,
   Plus,
   Redo2,
+  RefreshCw,
   Save,
   Search,
   Sparkles,
   Sun,
   Trash2,
   Undo2,
+  Unlink,
   Upload,
 } from 'lucide-react';
 import { useProjectStore } from '../../store/ProjectStoreContext';
@@ -25,7 +28,10 @@ import {
   saveProjectToFile,
   supportsFileSystemAccess,
 } from '../../store/storage';
+import { supportsDirectoryAccess } from '../../store/folderSync';
 import { QuickHelpModal } from '../common/QuickHelpModal';
+import { CopyLinkButton } from '../common/CopyLinkButton';
+import { EjectModal } from '../common/EjectModal';
 
 interface TopBarProps {
   onOpenMobileNav: () => void;
@@ -52,17 +58,30 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileNav }) => {
     setSearchOpen,
     fileHandle,
     setFileHandle,
+    folderStatus,
+    folderName,
+    lastFolderSyncAt,
+    linkProjectFolder,
+    reconnectProjectFolder,
+    syncFolderNow,
+    reloadFolderNow,
+    unlinkProjectFolder,
+    ejectProjectFolder,
     lastSavedAt,
     storageBackend,
     pushToast,
   } = useProjectStore();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [folderMenuOpen, setFolderMenuOpen] = useState(false);
+  const [ejectModalOpen, setEjectModalOpen] = useState(false);
+  const [ejecting, setEjecting] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [renameVal, setRenameVal] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const hasFsAccess = supportsFileSystemAccess();
+  const hasDirAccess = supportsDirectoryAccess();
 
   const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -303,11 +322,132 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileNav }) => {
           type="button"
           onClick={loadSampleProject}
           className="qs-btn !py-1.5 !px-2.5 border-cyan-500/40 text-cyan-700 dark:text-cyan-300"
-          title="Load FieldNote Sensor Hub sample project"
+          title="Load RustCalc sample project"
         >
           <Sparkles className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Load Sample</span>
         </button>
+
+        {activeProject && (
+          <CopyLinkButton size="sm" className="!px-2 hidden sm:inline-flex" />
+        )}
+
+        {activeProject && hasDirAccess && (
+          <div className="relative hidden md:block">
+            {folderStatus === 'unlinked' ? (
+              <button
+                type="button"
+                onClick={() => void linkProjectFolder()}
+                className="qs-btn !py-1.5 !px-2"
+                title="Link local repo folder for docs/sloth-specs.json sync"
+              >
+                <FolderSync className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">Link Folder</span>
+              </button>
+            ) : folderStatus === 'needs-permission' ? (
+              <button
+                type="button"
+                onClick={() => void reconnectProjectFolder()}
+                className="qs-btn !py-1.5 !px-2 border-amber-500/50 text-amber-700 dark:text-amber-300"
+                title={`Reconnect to ${folderName ?? 'linked folder'}`}
+              >
+                <FolderSync className="w-3.5 h-3.5" />
+                <span className="max-w-[110px] truncate hidden xl:inline">
+                  Reconnect {folderName ?? ''}
+                </span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setFolderMenuOpen((v) => !v)}
+                  className={`qs-btn !py-1.5 !px-2 ${
+                    folderStatus === 'error'
+                      ? 'border-rose-500/50 text-rose-700 dark:text-rose-300'
+                      : 'border-emerald-500/50 text-emerald-700 dark:text-emerald-300'
+                  }`}
+                  title={`Linked folder: ${folderName ?? ''} (${lastFolderSyncAt ?? 'synced'})`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      folderStatus === 'error'
+                        ? 'bg-rose-400'
+                        : folderStatus === 'syncing'
+                          ? 'bg-cyan-400 animate-pulse'
+                          : 'bg-emerald-400'
+                    }`}
+                  />
+                  <span className="max-w-[100px] truncate hidden xl:inline">
+                    {folderName ?? 'Folder'}
+                  </span>
+                  <ChevronDown className="w-3 h-3 opacity-70" />
+                </button>
+                {folderMenuOpen && (
+                  <>
+                    <div className="fixed inset-0 z-40" onClick={() => setFolderMenuOpen(false)} />
+                    <div className="absolute right-0 mt-1.5 w-60 z-50 rounded-xl border qs-border qs-panel shadow-2xl p-2 space-y-1 text-xs">
+                      <div className="px-2 py-1 border-b qs-border-subtle">
+                        <div className="font-semibold truncate">{folderName}</div>
+                        <div className="text-[10px] font-mono qs-muted">
+                          {folderStatus === 'syncing'
+                            ? 'Syncing...'
+                            : lastFolderSyncAt
+                              ? `Synced ${lastFolderSyncAt}`
+                              : 'docs/sloth-specs.json'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFolderMenuOpen(false);
+                          void syncFolderNow();
+                        }}
+                        className="qs-btn w-full justify-start !text-xs !py-1.5"
+                      >
+                        <FolderSync className="w-3.5 h-3.5" />
+                        Sync Now
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFolderMenuOpen(false);
+                          void reloadFolderNow();
+                        }}
+                        className="qs-btn w-full justify-start !text-xs !py-1.5"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Reload from Disk
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFolderMenuOpen(false);
+                          void unlinkProjectFolder();
+                        }}
+                        className="qs-btn w-full justify-start !text-xs !py-1.5"
+                      >
+                        <Unlink className="w-3.5 h-3.5" />
+                        Unlink Folder
+                      </button>
+                      <div className="border-t qs-border-subtle pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFolderMenuOpen(false);
+                            setEjectModalOpen(true);
+                          }}
+                          className="qs-btn qs-btn-danger w-full justify-start !text-xs !py-1.5"
+                        >
+                          Eject Sloth Specs...
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        )}
 
         {hasFsAccess && (
           <div className="hidden xl:flex items-center gap-1">
@@ -387,6 +527,22 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileNav }) => {
         </button>
       </div>
       <QuickHelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <EjectModal
+        open={ejectModalOpen}
+        mode="folder"
+        folderName={folderName}
+        busy={ejecting}
+        onCancel={() => setEjectModalOpen(false)}
+        onConfirm={async () => {
+          setEjecting(true);
+          try {
+            const ok = await ejectProjectFolder();
+            if (ok) setEjectModalOpen(false);
+          } finally {
+            setEjecting(false);
+          }
+        }}
+      />
     </header>
   );
 };

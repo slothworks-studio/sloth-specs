@@ -4,6 +4,7 @@ import {
   buildWikiZipUint8Array,
   generateSingleFileMarkdown,
   generateWikiFiles,
+  SLOTH_SPECS_START,
 } from '../src/engine/exporters';
 import { createSampleProject } from '../src/model/sampleProject';
 
@@ -21,6 +22,7 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
       'AGENTS.md',
       'docs/architecture.md',
       'docs/terminology.md',
+      'docs/scripts.md',
       'docs/data-model.md',
       'docs/resources.md',
       'docs/roles.md',
@@ -28,30 +30,47 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
       'docs/ui-ux.md',
       'docs/design-system.md',
       'docs/traceability.md',
-      'docs/features/FEAT-01-discover-nearby-sensors.md',
-      'docs/features/FEAT-02-capture-field-reading.md',
-      'docs/features/FEAT-03-sync-review-reports.md',
-      'docs/wireframes/SHL-01-main-app-shell.svg',
-      'docs/wireframes/SHL-02-auth-shell.svg',
-      'docs/wireframes/CMP-01-nav-rail.svg',
-      'docs/wireframes/CMP-02-sensor-list.svg',
-      'docs/wireframes/CMP-03-capture-form.svg',
-      'docs/wireframes/CMP-04-report-detail.svg',
-      'docs/wireframes/CMP-05-sign-in-form.svg',
+      'docs/sloth-specs.json',
+      'docs/pages/DOC-01-keyboard-shortcuts.md',
+      'docs/pages/DOC-02-precision-formatting-rules.md',
+      'docs/features/FEAT-01-basic-arithmetic-evaluation.md',
+      'docs/features/FEAT-02-keyboard-clipboard-ergonomics.md',
+      'docs/features/FEAT-03-calculation-history-tape.md',
+      'docs/features/FEAT-04-recall-past-result.md',
+      'docs/wireframes/SHL-01-calculator-window.svg',
+      'docs/wireframes/SHL-02-compact-mini-mode.svg',
+      'docs/wireframes/CMP-01-display-toolbar.svg',
+      'docs/wireframes/CMP-02-arithmetic-keypad.svg',
+      'docs/wireframes/CMP-03-history-tape-panel.svg',
+      'docs/wireframes/CMP-04-keyboard-shortcuts-modal.svg',
       'docs/wireframes/architecture-modules.svg',
       'docs/wireframes/data-model-er.svg',
       'docs/wireframes/system-overview.svg',
-      'docs/assets/AST-01-field-dashboard-mockup.svg',
+      'docs/assets/AST-01-calculator-layout-mockup.svg',
     ].sort();
 
     expect(paths).toEqual(expectedCore);
 
     const agents = await loaded.file('AGENTS.md')!.async('string');
+    expect(agents).toContain(SLOTH_SPECS_START);
     expect(agents).toContain('docs/terminology.md');
+    expect(agents).toContain('docs/scripts.md');
+    expect(agents).toContain('docs/pages/DOC-01-keyboard-shortcuts.md');
+    expect(agents).toContain('docs/sloth-specs.json');
+    expect(agents).toContain('https://specs.slothworks.studio/#p=rustcalc&id=REQ-01.1');
 
     const terminology = await loaded.file('docs/terminology.md')!.async('string');
     expect(terminology).toContain('| Term | Meaning |');
-    expect(terminology).toContain('| **BLE** |');
+    expect(terminology).toContain('| **Accumulator** |');
+
+    const scripts = await loaded.file('docs/scripts.md')!.async('string');
+    expect(scripts).toContain('## SCR-01: Run Desktop App');
+    expect(scripts).toContain('cargo run');
+    expect(scripts).toContain('## SCR-02: Run Test Suite');
+
+    const doc1 = await loaded.file('docs/pages/DOC-01-keyboard-shortcuts.md')!.async('string');
+    expect(doc1).toContain('# DOC-01: Keyboard Shortcuts');
+    expect(doc1).toContain('../resources.md#res-01');
 
     const dataModel = await loaded.file('docs/data-model.md')!.async('string');
     expect(dataModel).toContain('```mermaid\nerDiagram');
@@ -60,40 +79,54 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
     expect(arch).toContain('```mermaid\nflowchart LR');
     expect(arch).toContain('Does NOT Own');
     expect(arch).toContain('./terminology.md');
-    expect(arch).toContain('- **Authentication & Authorization:**');
-    expect(arch).toContain('- **Security & Privacy:**');
+    expect(arch).toContain('./scripts.md');
 
     const uiux = await loaded.file('docs/ui-ux.md')!.async('string');
     expect(uiux).toContain('```mermaid\nflowchart TD');
-    expect(uiux).toContain('./wireframes/SHL-01-main-app-shell.svg');
+    expect(uiux).toContain('./wireframes/SHL-01-calculator-window.svg');
 
-    const feat1 = await loaded.file('docs/features/FEAT-01-discover-nearby-sensors.md')!.async('string');
+    const feat1 = await loaded.file('docs/features/FEAT-01-basic-arithmetic-evaluation.md')!.async('string');
     expect(feat1).toContain('## Acceptance Criteria');
-    expect(feat1).toContain('### Discovery');
+    expect(feat1).toContain('### Input');
     expect(feat1).toContain('- [ ] `REQ-01.1`');
 
     const designDoc = await loaded.file('docs/design-system.md')!.async('string');
-    expect(designDoc).toContain('--color-primary-cyan');
-    expect(designDoc).toContain('AST-01-field-dashboard-mockup.svg');
+    expect(designDoc).toContain('--color-equals-cyan');
+    expect(designDoc).toContain('AST-01-calculator-layout-mockup.svg');
 
     const archSvg = await loaded.file('docs/wireframes/architecture-modules.svg')!.async('string');
     expect(archSvg.startsWith('<svg')).toBe(true);
-    expect(archSvg).toContain('Tablet PWA');
+    expect(archSvg).toContain('rustcalc-ui');
 
-    const svg1 = await loaded.file('docs/wireframes/SHL-01-main-app-shell.svg')!.async('string');
+    const svg1 = await loaded.file('docs/wireframes/SHL-01-calculator-window.svg')!.async('string');
     expect(svg1.startsWith('<svg')).toBe(true);
     expect(svg1.endsWith('</svg>')).toBe(true);
   });
 
-  it('produces a single-file Markdown spec with Mermaid blocks and ASCII layouts', () => {
+  it('produces standalone ejected ZIP omitting docs/sloth-specs.json and sloth-specs markers', async () => {
+    const sample = createSampleProject();
+    const zipBytes = await buildWikiZipUint8Array(sample, { standalone: true });
+    const loaded = await JSZip.loadAsync(zipBytes);
+    expect(loaded.file('docs/sloth-specs.json')).toBeNull();
+    const agents = await loaded.file('AGENTS.md')!.async('string');
+    expect(agents).not.toContain(SLOTH_SPECS_START);
+    expect(agents).not.toContain('docs/sloth-specs.json');
+    expect(agents).not.toContain('Working with Sloth Specs');
+    expect(agents).toContain('docs/scripts.md');
+    expect(agents).toContain('docs/pages/DOC-01-keyboard-shortcuts.md');
+  });
+
+  it('produces a single-file Markdown spec with Mermaid blocks, scripts, pages, and ASCII layouts', () => {
     const sample = createSampleProject();
     const md = generateSingleFileMarkdown(sample);
     const files = generateWikiFiles(sample);
-    expect(files.length).toBe(24);
-    expect(md).toContain('# FieldNote Sensor Hub — Combined System Specification');
+    expect(files.length).toBe(28);
+    expect(md).toContain('# RustCalc — Combined System Specification');
     expect(md).toContain('- [Terminology](#terminology)');
+    expect(md).toContain('- [Scripts & Utilities](#scripts--utilities)');
+    expect(md).toContain('- [Additional Pages](#additional-pages)');
     expect(md).toContain('## Terminology');
-    expect(md).toContain('| **BLE** |');
+    expect(md).toContain('| **Accumulator** |');
     expect(md).toContain('## Design System & Style Guide');
     expect(md).toContain('```mermaid\nflowchart LR');
     expect(md).toContain('```mermaid\nerDiagram');

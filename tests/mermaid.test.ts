@@ -19,8 +19,7 @@ describe('Mermaid diagram generators', () => {
     const sample = createSampleProject();
     const er = generateSchemaErDiagram(sample);
     expect(er.startsWith('erDiagram')).toBe(true);
-    expect(er).toContain('SCH_03_Reading }o--|| SCH_02_SensorNode : "node"');
-    expect(er).toContain('SCH_04_FieldReport ||--o{ SCH_03_Reading : "readings"');
+    expect(er).toContain('SCH_01_CalcState ||--o{ SCH_02_HistoryEntry : "history"');
     expect(hasBalancedQuotes(er)).toBe(true);
   });
 
@@ -28,7 +27,7 @@ describe('Mermaid diagram generators', () => {
     const sample = createSampleProject();
     const arch = generateModuleArchitectureDiagram(sample);
     expect(arch.startsWith('flowchart LR')).toBe(true);
-    expect(arch).toContain('MOD_01 -->|"HTTPS / JSON"| MOD_02');
+    expect(arch).toContain('MOD_01 -->|"Rust Crate API"| MOD_02');
     expect(hasBalancedQuotes(arch)).toBe(true);
   });
 
@@ -38,8 +37,8 @@ describe('Mermaid diagram generators', () => {
     expect(nav.startsWith('flowchart TD')).toBe(true);
     expect(nav).toContain('subgraph SG_SHL_01');
     expect(nav).toContain('subgraph SG_SHL_02');
-    expect(nav).toContain('CMP_01 -->|"shell: Sign Out"| SHL_02');
-    expect(nav).toContain('CMP_01 -.->|"modal: Inspect Report"| CMP_04');
+    expect(nav).toContain('CMP_01 -->|"shell: Mini Mode"| SHL_02');
+    expect(nav).toContain('CMP_01 -.->|"modal: Shortcuts"| CMP_04');
     expect(hasBalancedQuotes(nav)).toBe(true);
   });
 

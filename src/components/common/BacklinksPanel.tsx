@@ -20,6 +20,8 @@ const GROUP_LABELS: Record<EntityKind, string> = {
   token: 'Design Tokens',
   design_rule: 'Design Rules',
   asset: 'Reference Assets',
+  page: 'Additional Pages',
+  script: 'Scripts',
   unknown: 'Overview / Other',
 };
 
@@ -39,6 +41,8 @@ const GROUP_ORDER: EntityKind[] = [
   'color',
   'token',
   'adr',
+  'page',
+  'script',
   'unknown',
 ];
 

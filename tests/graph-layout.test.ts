@@ -20,18 +20,17 @@ describe('Interactive Graph builder & auto-layout engine', () => {
     const sample = createSampleProject();
     sample.schemas[0].props.push({
       id: 'PROP-SELF',
-      name: 'manager',
+      name: 'parent',
       type: { kind: 'ref', refSchemaId: 'SCH-01', isList: false, optional: true },
     });
 
     const built = buildSystemGraph(sample, { visibleKinds: ['schema'] });
-    expect(built.nodes.map((n) => n.id).sort()).toEqual(['SCH-01', 'SCH-02', 'SCH-03', 'SCH-04']);
-    expect(built.edges.some((e) => e.fromId === 'SCH-03' && e.toId === 'SCH-02' && e.label?.includes('node'))).toBe(true);
-    expect(built.edges.some((e) => e.fromId === 'SCH-04' && e.toId === 'SCH-03' && e.label?.includes('readings[]'))).toBe(true);
+    expect(built.nodes.map((n) => n.id).sort()).toEqual(['SCH-01', 'SCH-02', 'SCH-03']);
+    expect(built.edges.some((e) => e.fromId === 'SCH-01' && e.toId === 'SCH-02' && e.label?.includes('history[]'))).toBe(true);
     expect(built.edges.some((e) => e.fromId === 'SCH-01' && e.toId === 'SCH-01' && e.isSelfLoop)).toBe(true);
 
     const layout = computeGraphLayout(built.nodes, built.edges, { mode: 'schema' });
-    expect(layout.nodes).toHaveLength(4);
+    expect(layout.nodes).toHaveLength(3);
     for (let i = 0; i < layout.nodes.length; i += 1) {
       expect(Number.isFinite(layout.nodes[i].x)).toBe(true);
       expect(Number.isFinite(layout.nodes[i].y)).toBe(true);
@@ -49,8 +48,8 @@ describe('Interactive Graph builder & auto-layout engine', () => {
     expect(built.nodes.some((n) => n.kind === 'role')).toBe(false);
     expect(built.nodes.some((n) => n.kind === 'module')).toBe(false);
     expect(built.edges.some((e) => e.fromId === 'FEAT-01' && e.toId === 'REQ-01.1')).toBe(true);
-    expect(built.edges.some((e) => e.fromId === 'CMP-02' && e.toId === 'SCH-02')).toBe(true);
-    expect(built.edges.some((e) => e.fromId === 'RES-01' && e.toId === 'SCH-02')).toBe(true);
+    expect(built.edges.some((e) => e.fromId === 'CMP-01' && e.toId === 'SCH-01')).toBe(true);
+    expect(built.edges.some((e) => e.fromId === 'RES-01' && e.toId === 'SCH-01')).toBe(true);
 
     const layout = computeGraphLayout(built.nodes, built.edges, { mode: 'system' });
     for (let i = 0; i < layout.nodes.length; i += 1) {
@@ -112,12 +111,12 @@ describe('Interactive Graph builder & auto-layout engine', () => {
 
     const modBuilt = buildSystemGraph(sample, { visibleKinds: ['module'] });
     expect(modBuilt.nodes.map((n) => n.id).sort()).toEqual(['MOD-01', 'MOD-02']);
-    expect(modBuilt.edges.some((e) => e.fromId === 'MOD-01' && e.toId === 'MOD-02' && e.label === 'HTTPS / JSON')).toBe(true);
+    expect(modBuilt.edges.some((e) => e.fromId === 'MOD-01' && e.toId === 'MOD-02' && e.label === 'Rust Crate API')).toBe(true);
     const modLayout = computeGraphLayout(modBuilt.nodes, modBuilt.edges, { mode: 'module' });
     const svg = renderGraphToSvg(modLayout, { title: 'Modules' });
     expect(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')).toBe(true);
-    expect(svg).toContain('Tablet PWA');
-    expect(svg).toContain('HTTPS / JSON');
+    expect(svg).toContain('rustcalc-ui');
+    expect(svg).toContain('Rust Crate API');
     expect(svg.endsWith('</svg>')).toBe(true);
   });
 });

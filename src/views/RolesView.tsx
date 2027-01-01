@@ -3,6 +3,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { useProjectStore } from '../store/ProjectStoreContext';
 import { nextId } from '../model/ids';
 import { EntityBadge } from '../components/common/EntityBadge';
+import { CopyLinkButton } from '../components/common/CopyLinkButton';
 import { MentionTextarea } from '../components/common/MentionInput';
 import { BacklinksPanel } from '../components/common/BacklinksPanel';
 import { SafeDeleteModal } from '../components/common/SafeDeleteModal';
@@ -119,6 +120,7 @@ export const RolesView: React.FC = () => {
                   className="qs-input text-base font-semibold max-w-sm"
                 />
                 <EntityBadge id={selected.id} idOnly size="sm" />
+                <CopyLinkButton entityId={selected.id} />
               </div>
               <button
                 type="button"

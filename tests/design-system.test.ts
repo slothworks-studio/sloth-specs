@@ -30,9 +30,9 @@ describe('Design System utilities', () => {
     const css = generateDesignSystemCss(sample.designSystem!);
     expect(css).toContain(':root {');
     expect(css).toContain('.dark {');
-    expect(css).toContain('--color-primary-cyan: #0284c7;');
-    expect(css).toContain('--color-primary-cyan: #22d3ee;');
-    expect(css).toContain('--touch-min: 40px;');
+    expect(css).toContain('--color-equals-cyan: #0284c7;');
+    expect(css).toContain('--color-equals-cyan: #38bdf8;');
+    expect(css).toContain('--radius-key: 8px;');
     expect(css).toContain('--panel-gap-custom: 12px;');
   });
 

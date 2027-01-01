@@ -16,6 +16,8 @@ export type EntityKind =
   | 'token'
   | 'design_rule'
   | 'asset'
+  | 'page'
+  | 'script'
   | 'unknown';
 
 export interface EntityInfo {

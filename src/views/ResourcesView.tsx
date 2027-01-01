@@ -4,6 +4,7 @@ import { useProjectStore } from '../store/ProjectStoreContext';
 import { RESOURCE_KINDS, type ResourceKind } from '../model/types';
 import { createDefaultTypeRef, formatFunctionSignature, nextId, sanitizeFnName } from '../model/ids';
 import { EntityBadge } from '../components/common/EntityBadge';
+import { CopyLinkButton } from '../components/common/CopyLinkButton';
 import { TypeRefEditor } from '../components/common/TypeRefEditor';
 import { MentionTextarea } from '../components/common/MentionInput';
 import { MarkdownText } from '../components/common/MarkdownText';
@@ -221,6 +222,7 @@ export const ResourcesView: React.FC = () => {
                   className="qs-input text-base font-semibold max-w-xs"
                 />
                 <EntityBadge id={selected.id} idOnly size="sm" />
+                <CopyLinkButton entityId={selected.id} />
                 <Select
                   ariaLabel="Resource kind"
                   size="xs"
