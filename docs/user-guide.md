@@ -1,0 +1,167 @@
+# Sloth Specs — User Guide
+
+Welcome to **Sloth Specs**, an offline, local-first studio for writing traceable system specs, flat design systems, and click-through wireframes that export cleanly for humans and AI coding agents.
+
+---
+
+## 1. Two Ways to Run Sloth Specs
+
+### Option A: Hosted PWA (`https://specs.slothworks.studio`)
+- Open [https://specs.slothworks.studio](https://specs.slothworks.studio) in any modern browser.
+- After the first load, the Service Worker caches the app so it works offline and can be installed to your desktop or home screen as a standalone app.
+- Because it runs over HTTPS, Chromium-based browsers can also use **Open / Save** (File System Access API) to edit `.slothspecs.json` files directly on disk, and the browser can grant persistent storage to resist eviction.
+
+### Option B: Portable Single-File HTML (`sloth-specs.html`)
+- Download [`sloth-specs.html`](https://specs.slothworks.studio/downloads/sloth-specs.html) (or build it yourself with `npm run build:singlefile`).
+- Transfer the single `.html` file to a tablet, laptop, or air-gapped machine and open it directly in a browser via `file://`.
+- Everything (scripts, styles, icons, ZIP builder, SVG renderers) is inlined — zero network access is ever required.
+
+---
+
+## 2. Storage, Browser Origins & Backups
+
+Sloth Specs has **no backend server and no cloud sync**. Your work auto-saves locally (debounced ~300ms) using:
+1. **`IndexedDB`** (`sloth-specs-db`) — primary store on desktop and mobile browsers.
+2. **`localStorage`** (`sloth-specs:projects:v1`) — automatic fallback under restrictive `file://` policies.
+3. **In-memory** — last-resort fallback if browser storage is completely disabled (export JSON before closing the tab!).
+
+### Important: Browser Origins Are Separate
+Browsers isolate storage by exact origin (`scheme + host + port`). That means:
+- Projects saved on `https://specs.slothworks.studio` stay on `https://specs.slothworks.studio`.
+- Projects saved on a local `file:///.../sloth-specs.html` copy stay on that browser's `file://` origin.
+- Projects saved on `http://localhost:8121` stay on `http://localhost:8121`.
+
+### Moving & Backing Up Projects
+- **Export JSON / Import JSON:** Download or import `<slug>.slothspecs.json` files from the Top Bar. Legacy `.quickspecs.json` files are also supported automatically.
+- **Open / Save Local File (Chromium):** On HTTPS or `localhost`, Chromium's File System Access API lets you overwrite a `.slothspecs.json` file directly.
+- **Delete Everything Cleanly:** You can delete specs down to zero from the Project Switcher dropdown in the Top Bar. From the empty screen you can create a blank spec, load the **FieldNote Sensor Hub** sample project, or import a JSON file.
+
+> Tip: If you previously used an older build under `quick-specs-db` on the same origin, Sloth Specs automatically copies your existing projects and theme preference into `sloth-specs-db` once on startup.
+
+---
+
+## 3. Inline `@ID` Traceability & Quick Search
+
+Every item receives a permanent, monotonically increasing ID that never changes when renamed and is never reused after deletion:
+
+| Prefix | Meaning | Example |
+| :--- | :--- | :--- |
+| `SCH-NN` | Data Schema | `SCH-02` |
+| `RES-NN` / `RES-NN.fn` | Resource / Typed Function | `RES-01.scanNodes` |
+| `ROLE-NN` | User Role / Persona | `ROLE-01` |
+| `FEAT-NN` | Feature (optional 1-level parent) | `FEAT-01` |
+| `REQ-NN.Y` | Requirement under Feature | `REQ-01.1` |
+| `SHL-NN` / `AREA-NN` | UI Shell / Named Grid Area | `SHL-01`, `AREA-02` |
+| `CMP-NN` | UI Component | `CMP-02` |
+| `MOD-NN` | Deployable Module | `MOD-01` |
+| `ADR-NN` | Architecture Decision Record | `ADR-01` |
+| `CLR-NN` | Color Swatch | `CLR-01` |
+| `TOK-NN` | Design Token | `TOK-01` |
+| `RULE-NN` | Design Rule | `RULE-01` |
+| `AST-NN` | Reference Mockup Asset | `AST-01` |
+
+- Type `@` inside supported text fields (descriptions, requirements, ADRs, design rules) to pick an entity from the fuzzy autocomplete popover.
+- Every reference—whether typed as `@ID` or chosen in a link picker—feeds the live **Used by** backlinks panel, the System Graph, and Health audits.
+- Press **`Ctrl/Cmd+K`** anywhere to open Quick Search and jump straight to any ID or title.
+- Clicking a referenced item's badge jumps directly to its editor.
+
+---
+
+## 4. Workspace Tour
+
+### Overview
+- Project summary, **flexible bulleted Tech Stack** (choose a category from the styled dropdown and enter any product/tool name freely), Non-Negotiables, Cross-Cutting Concerns (Auth, Error Handling, Testing, Security), and Architecture Decision Records (`ADR-XX`).
+
+### System Graph
+- Interactive pan, zoom, drag, and auto-layout graph showing how entities connect across the whole system.
+- Use filter chips or presets (`Schemas Only`, `Schemas + Usage`, `Architecture`, `All (+ Design)`).
+- Design System **Assets** and **Rules** are **off by default** to keep architectural views clean; toggle them on whenever needed.
+- Select any node and click **Edit** to jump directly to its editor.
+
+### Schemas
+- **Table view:** Fast spreadsheet-style editable rows with `TypeRef` support (`string`, `number`, `boolean`, `datetime`, `enum`, `binary`, `any`, or `ref(SCH-XX)`, plus `[]` list and `?` optional flags).
+- Schemas reference other schemas strictly by `ref(SCH-XX)` — never duplicated embedded sub-objects.
+- **Schema Graph view:** Inspect entity relationships (including cyclic/self-references) with pan, zoom, auto-layout, and **Edit** jump back to the Table editor.
+
+### Resources
+- External APIs, hardware radios, local databases, queues, or services.
+- Define typed function signatures (`inputs` and `return` `TypeRef`) that can be referenced as `@RES-01.fnName` and triggered in Click-Through Preview actions.
+
+### Roles
+- User personas with relationship, goals, permissions, and explicit **out-of-scope** boundaries ("Cannot Do").
+
+### Features & Requirements
+- **3-pane layout:** Features list (left) · Selected Feature & Requirements list (center) · Requirement Details Inspector (right).
+- **1-level Sub-Features:** Assign an optional `Parent Feature` (or click **Add Sub-Feature**) to nest sub-features one level deep (`↳`).
+- **Tags / Virtual Groups:** Add lightweight tags to requirements, filter with tag chips, or enable **Group by Tag** to organize large requirement sets. Grouped tags also export as `### <Tag>` headings in Markdown.
+
+### UI / UX (Shells, Components & Click-Through Preview)
+- **Equal-square grid canvas:** Switch densities between **`SM` (`12×8`)**, **`MD` (`16×10`)**, and **`LG` (`24×15`)**.
+- Built on unified `PointerEvents` (`touch-action: none`) so drag-to-draw, drag-to-move, and handle-to-resize work smoothly with mouse, finger touch, and stylus. Use keyboard arrows/steppers (`X`/`Y`/`W`/`H`) for exact placement.
+- **Shell Designer:** Place named Areas (`AREA-XX`), assign default Components, link Features/Schemas/Assets, and define Navigation Rules.
+- **Component Designer:** Drop coarse blueprint controls (`heading`, `button`, `input`, `select`, `toggle`, `list`, `card`, `nav`, `tabs`, `media`, `hotspot`, `slot`), bind Schema properties, link Mockup Assets, and wire click-through actions:
+  - `load_component` into a Shell Area
+  - `switch_shell`
+  - `open_modal`
+  - `call_resource` function
+- **Component `slot` nesting:** Select a child Component inside any `slot` block to compose reusable nested UI. Circular references are guarded automatically during preview.
+- **Click-Through Preview:** Test navigation live with mounted default Areas, clickable hotspots, Back/Reset controls, simulated resource-call banners, and a collapsible **Active Trace** drawer.
+
+### Design System (`Design`)
+- **Palette (`CLR-XX`):** Light and dark hex swatches, semantic roles, usage notes, presets, live WCAG contrast ratios vs. Surface, and backlinks.
+- **Tokens (`TOK-XX`):** Flat custom token list supporting free-form names and preset/custom categories, plus a copyable **CSS Custom Properties** (`:root` + `.dark`) output.
+- **Rules (`RULE-XX`):** Bulleted visual/UX rules with `@ID` mentions, categories, reordering, and backlinks.
+- **Assets (`AST-XX`):** Drag-and-drop upload for SVG, PNG, JPG, WebP, and GIF reference mockups (with optional raster resizing up to 1600px and size warnings over 2 MB). Link assets directly to Shells and Components and inspect them in the full-screen Lightbox.
+
+### Module Map
+- Structured cards for deployable modules (`MOD-XX`) with target platform, explicit **"Does NOT own"** boundaries, owned entity assignments, an Unassigned tray, and `dependsOn` edges with `via` labels.
+- Paired with an interactive **Module Architecture Graph** (`Modules Only`, `Modules + Owned`, `All`).
+
+### Traceability Health
+Evaluates **7 automated audit rules** continuously:
+1. Broken references (dangling IDs or `@ID` tokens)
+2. Orphan schemas (not referenced anywhere)
+3. Unbacked features & requirements (no linked component, shell, or child backing)
+4. Unmounted components (not default-loaded, navigated to, or embedded in a `slot`)
+5. Unpackaged entities (not owned by any Module)
+6. Unused roles
+7. Empty modules
+
+Use **Jump to fix** to open the exact item and inspect the filterable Traceability Matrix table.
+
+### Export Studio
+Generates 100% client-side exports with live preview:
+- **Wiki ZIP Bundle (`<slug>-specs.zip`):**
+  - `AGENTS.md` (entry point for AI coding agents)
+  - `docs/architecture.md`, `data-model.md`, `resources.md`, `roles.md`, `modules.md`, `ui-ux.md`, `design-system.md`, `traceability.md`
+  - `docs/features/FEAT-XX-<slug>.md` (with parent/sub-feature links and tag subheadings)
+  - `docs/wireframes/*.svg` (deterministic Shell, Component, `architecture-modules.svg`, `data-model-er.svg`, and `system-overview.svg`)
+  - `docs/assets/AST-XX-<slug>.<ext>` (clean UTF-8 SVG or binary image files — no base64 dumped into Markdown)
+  - Mermaid fenced blocks inside Markdown documents for human-editable text diagrams
+- **Combined Single-File Markdown (`<slug>-spec.md`):** One-click Copy to Clipboard or Download `.md`.
+
+---
+
+## 5. Keyboard Shortcuts & Controls
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl/Cmd + K` | Open Quick Search |
+| `Ctrl/Cmd + Z` | Undo (up to 50 snapshots) |
+| `Ctrl/Cmd + Shift + Z` | Redo |
+| `Arrow Keys` | Nudge selected wireframe Area/Block by 1 cell |
+| `Shift + Arrow Keys` | Resize selected wireframe Area/Block by 1 cell |
+| `Delete` / `Backspace` | Delete selected wireframe Area/Block (when canvas focused) |
+| `Escape` | Close active modal, popover, or Lightbox |
+
+---
+
+## 6. Troubleshooting
+
+- **I opened `sloth-specs.html` on a tablet and don't see specs from the web app.**
+  This is expected browser security behavior: `file://` and `https://specs.slothworks.studio` have separate storage origins. Export `.slothspecs.json` from one and import it into the other.
+- **Large image assets are making my JSON backups big.**
+  Enable raster optimization when uploading PNG/JPG/WebP mockups in **Design → Assets**, or prefer compact SVGs. Browser `IndexedDB` handles larger blobs better than `localStorage`.
+- **The hosted PWA isn't showing the latest release.**
+  Reload once or twice while online; `/sw.js`, `/registerSW.js`, `/manifest.webmanifest`, and `/index.html` are served with `max-age=0, must-revalidate` so updates activate quickly.
+- **Safe deletion warnings:** Deleting an entity referenced elsewhere shows its backlinks so you can clean up links or cancel before breaking traceability.

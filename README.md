@@ -1,0 +1,67 @@
+# Sloth Specs
+
+**A 100% offline, local-first system architecture, traceable requirements, design system, and click-through wireframe studio.**
+
+Author data schemas, external resources, user roles, nested features & requirements, square-grid wireframes, flat design tokens, reference mockups, and deployable module maps — all linked by stable `@ID` tokens with live backlinks, interactive graphs, health checks, and AI-agent-ready Markdown/SVG/ZIP exports.
+
+- **Hosted PWA:** [https://specs.slothworks.studio](https://specs.slothworks.studio)
+- **Portable Offline Single-File HTML:** [Download `sloth-specs.html`](https://specs.slothworks.studio/downloads/sloth-specs.html) (open directly via `file://` on any tablet or laptop with zero install and zero internet access)
+- **Source & Issues:** [https://github.com/slothworks-studio/sloth-specs](https://github.com/slothworks-studio/sloth-specs)
+- **License:** [MIT](./LICENSE) — do whatever you want with it, just give credit.
+
+---
+
+## Privacy & Local-First Guarantee
+
+- **Zero backend, zero accounts, zero telemetry.** Your specs live entirely in your browser (`IndexedDB`, with `localStorage` fallback) or in `.slothspecs.json` files on disk.
+- **Zero runtime CDN dependencies.** The standalone single-file build (`dist-singlefile/sloth-specs.html`) contains zero external `<script>`, `<link>`, or `@import` URLs.
+- **Browser origin note:** Browser storage is scoped per origin (`https://specs.slothworks.studio` and a local `file://` copy keep separate stores). Use **Export / Import `.slothspecs.json`** (legacy `.quickspecs.json` files also open) to back up or move specs across devices.
+
+---
+
+## Key Features
+
+- **Unified Traceability & `@ID` Engine:** Stable, never-reused IDs (`SCH-01`, `RES-01.fn`, `ROLE-01`, `FEAT-01`, `REQ-01.1`, `SHL-01`, `CMP-01`, `MOD-01`, `ADR-01`, `CLR-01`, `TOK-01`, `RULE-01`, `AST-01`) with inline `@` autocomplete, clickable badges, Quick Search (`Ctrl/Cmd+K`), and live **Used by** backlinks.
+- **Interactive System, Schema & Module Graphs:** Pan, zoom, auto-layout, filter by node type, inspect relationships (including `slot` embedding and 1-level sub-features), and jump directly to edit any node.
+- **Structured Specs Without Bloat:**
+  - **Overview:** Flexible bulleted tech stack, non-negotiables, cross-cutting concerns, and ADRs.
+  - **Schemas:** Tabular `TypeRef` editor with `ref(SCH-XX)` (reference-only, never duplicated sub-objects).
+  - **Resources & Roles:** External APIs/hardware/services with typed function inputs/returns, plus persona boundaries.
+  - **Features & Requirements:** 3-pane editor with optional 1-level Sub-Features, Requirement tags/virtual groups, and `Group by Tag`.
+- **Equal-Square Grid Wireframes & Click-Through Preview:** Unified `PointerEvents` (`touch-action: none`) for mouse, finger touch, and stylus across `sm` (`12×8`), `md` (`16×10`), and `lg` (`24×15`) densities, with component `slot` nesting, linked mockup assets, live swap/shell-switch/modal/resource-call preview, and an Active Trace drawer.
+- **Flat Design System & Reference Mockups:** Light/dark color palette with live WCAG contrast badges, custom CSS token table + `:root`/`.dark` CSS generator, bulleted design rules, and uploadable SVG/PNG/JPG/WebP/GIF assets with Lightbox preview.
+- **Traceability Health Audit:** 7 automated audit rules catching broken refs, orphan schemas, unbacked features/reqs, unmounted components, unpackaged entities, unused roles, and empty modules — with one-click jump-to-fix.
+- **Agent-Ready Export Studio:** Deterministic SVG wireframes and architecture graphs, clean binary/SVG asset files, Mermaid fenced blocks inside Markdown, a structured Wiki ZIP bundle (`AGENTS.md`, `docs/*`), and Combined Single-File Markdown.
+
+---
+
+## Quick Start (Local Development)
+
+Requires **Node.js 22+**.
+
+```bash
+npm install
+npm run dev              # Dev server on http://localhost:8120
+```
+
+### Build & Verify Commands
+
+| Command | Purpose |
+| :--- | :--- |
+| `npm run typecheck` | Run strict TypeScript check (`tsc --noEmit`) |
+| `npm test` | Run Vitest unit test suite |
+| `npm run build:singlefile` | Build standalone `dist-singlefile/sloth-specs.html` |
+| `npm run build:pwa` | Build installable PWA bundle in `dist/` |
+| `npm run build` / `build:deploy` | Build single-file + PWA + copy `dist/downloads/sloth-specs.html` |
+| `npm run verify:all` | Typecheck + unit tests + deploy build + zero-CDN & manifest audits |
+| `npm run verify:e2e` | Run headless Chromium E2E suite (requires Chromium installed) |
+| `npm run preview` | Preview built PWA on `http://localhost:8121` |
+
+---
+
+## Documentation
+
+- **[User Guide](./docs/user-guide.md)** — Offline/PWA modes, storage & backups, complete tour of every view, shortcuts, and troubleshooting.
+- **[Contributing Policy](./CONTRIBUTING.md)** — Bug reports, feature requests, PR checklist, and honest sloth-paced maintainer expectations.
+- **[Technical Specification](./docs/spec.md)** — Authoritative data model, ID conventions, traceability rules, and export contracts.
+- **[License (MIT)](./LICENSE)** — `Copyright (c) 2026 Slothworks Studio`.

@@ -1,0 +1,745 @@
+import React, { useMemo, useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import { useProjectStore } from '../../store/ProjectStoreContext';
+import type { GridDensity, GridRect, NavRule, ShellArea } from '../../model/types';
+import { clampItemsToDensity, DENSITY_ORDER, findOpenSlot, GRID_DIMS } from '../../model/grid';
+import { nextId } from '../../model/ids';
+import { SquareGridCanvas } from './SquareGridCanvas';
+import { GridSteppers } from './GridSteppers';
+import { EntityBadge } from '../common/EntityBadge';
+import { MentionTextarea } from '../common/MentionInput';
+import { MultiLinkPicker, type LinkOption } from '../common/MultiLinkPicker';
+import { BacklinksPanel } from '../common/BacklinksPanel';
+import { SafeDeleteModal } from '../common/SafeDeleteModal';
+import { Select } from '../common/Select';
+import { AssetLightbox } from '../common/AssetLightbox';
+import type { DesignAsset } from '../../model/types';
+
+export const ShellDesigner: React.FC = () => {
+  const { project, updateProject, selectedIds, setSelectedId } = useProjectStore();
+  const [selectedAreaId, setSelectedAreaId] = useState<string | null>(selectedIds.highlightAreaId);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [lightboxAsset, setLightboxAsset] = useState<DesignAsset | null>(null);
+
+  const selectedShell = useMemo(
+    () => project.shells.find((s) => s.id === selectedIds.shellId) ?? project.shells[0] ?? null,
+    [project.shells, selectedIds.shellId],
+  );
+
+  const activeAreaId =
+    selectedAreaId && selectedShell?.areas.some((a) => a.id === selectedAreaId)
+      ? selectedAreaId
+      : selectedIds.highlightAreaId && selectedShell?.areas.some((a) => a.id === selectedIds.highlightAreaId)
+        ? selectedIds.highlightAreaId
+        : null;
+
+  const selectedArea = useMemo(
+    () => selectedShell?.areas.find((a) => a.id === activeAreaId) ?? null,
+    [selectedShell, activeAreaId],
+  );
+
+  const roleOptions: LinkOption[] = useMemo(
+    () => project.roles.map((r) => ({ id: r.id, label: r.title })),
+    [project.roles],
+  );
+  const featureOptions: LinkOption[] = useMemo(
+    () => project.features.map((f) => ({ id: f.id, label: f.title })),
+    [project.features],
+  );
+  const schemaOptions: LinkOption[] = useMemo(
+    () => project.schemas.map((s) => ({ id: s.id, label: s.title })),
+    [project.schemas],
+  );
+  const assetOptions: LinkOption[] = useMemo(
+    () => (project.designSystem?.assets ?? []).map((a) => ({ id: a.id, label: a.title })),
+    [project.designSystem?.assets],
+  );
+  const linkedAssets = useMemo(() => {
+    const map = new Map((project.designSystem?.assets ?? []).map((a) => [a.id, a]));
+    return (selectedShell?.assetIds ?? [])
+      .map((id) => map.get(id))
+      .filter((a): a is DesignAsset => Boolean(a));
+  }, [project.designSystem?.assets, selectedShell?.assetIds]);
+
+  const addShell = () => {
+    updateProject((prev) => {
+      const { id, counters } = nextId(prev.counters, 'SHL');
+      setSelectedId('shellId', id);
+      setSelectedAreaId(null);
+      return {
+        ...prev,
+        counters,
+        shells: [
+          ...prev.shells,
+          {
+            id,
+            title: 'New Shell',
+            description: '',
+            density: 'md',
+            areas: [],
+            navRules: [],
+            roleIds: [],
+            featureIds: [],
+          },
+        ],
+      };
+    });
+  };
+
+  const changeDensity = (density: GridDensity) => {
+    if (!selectedShell) return;
+    updateProject((prev) => ({
+      ...prev,
+      shells: prev.shells.map((s) =>
+        s.id === selectedShell.id
+          ? { ...s, density, areas: clampItemsToDensity(s.areas, density) }
+          : s,
+      ),
+    }));
+  };
+
+  const createArea = (rect: GridRect) => {
+    if (!selectedShell) return;
+    updateProject((prev) => {
+      const { id, counters } = nextId(prev.counters, 'AREA');
+      const newArea: ShellArea = {
+        id,
+        name: `Area ${selectedShell.areas.length + 1}`,
+        ...rect,
+        featureIds: [],
+        schemaIds: [],
+      };
+      setSelectedAreaId(id);
+      return {
+        ...prev,
+        counters,
+        shells: prev.shells.map((s) =>
+          s.id === selectedShell.id ? { ...s, areas: [...s.areas, newArea] } : s,
+        ),
+      };
+    });
+  };
+
+  const updateAreaRect = (areaId: string, rect: GridRect) => {
+    if (!selectedShell) return;
+    updateProject((prev) => ({
+      ...prev,
+      shells: prev.shells.map((s) =>
+        s.id === selectedShell.id
+          ? {
+              ...s,
+              areas: s.areas.map((a) => (a.id === areaId ? { ...a, ...rect } : a)),
+            }
+          : s,
+      ),
+    }));
+  };
+
+  const updateArea = (areaId: string, patch: Partial<ShellArea>, coalesceKey?: string) => {
+    if (!selectedShell) return;
+    updateProject(
+      (prev) => ({
+        ...prev,
+        shells: prev.shells.map((s) =>
+          s.id === selectedShell.id
+            ? { ...s, areas: s.areas.map((a) => (a.id === areaId ? { ...a, ...patch } : a)) }
+            : s,
+        ),
+      }),
+      coalesceKey ? { coalesceKey } : undefined,
+    );
+  };
+
+  const deleteArea = (areaId: string) => {
+    if (!selectedShell) return;
+    updateProject((prev) => ({
+      ...prev,
+      shells: prev.shells.map((s) =>
+        s.id === selectedShell.id
+          ? { ...s, areas: s.areas.filter((a) => a.id !== areaId) }
+          : s,
+      ),
+    }));
+    setSelectedAreaId(null);
+  };
+
+  const addNavRule = () => {
+    if (!selectedShell) return;
+    updateProject((prev) => {
+      const { id, counters } = nextId(prev.counters, 'NAV');
+      const rule: NavRule = {
+        id,
+        trigger: 'When...',
+        roleIds: [],
+        notes: '',
+      };
+      return {
+        ...prev,
+        counters,
+        shells: prev.shells.map((s) =>
+          s.id === selectedShell.id ? { ...s, navRules: [...s.navRules, rule] } : s,
+        ),
+      };
+    });
+  };
+
+  const confirmDeleteShell = () => {
+    if (!pendingDeleteId) return;
+    updateProject((prev) => ({
+      ...prev,
+      shells: prev.shells.filter((s) => s.id !== pendingDeleteId),
+    }));
+    if (selectedShell?.id === pendingDeleteId) setSelectedId('shellId', null);
+    setPendingDeleteId(null);
+  };
+
+  const allAreas = project.shells.flatMap((s) =>
+    s.areas.map((a) => ({ id: a.id, label: `${s.id} / ${a.name}`, shellId: s.id })),
+  );
+
+  return (
+    <div className="flex flex-col xl:flex-row min-h-full">
+      {/* Shell list */}
+      <div className="w-full xl:w-64 shrink-0 border-b xl:border-b-0 xl:border-r qs-border-subtle qs-panel flex flex-col">
+        <div className="p-3 border-b qs-border-subtle flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wider qs-muted">
+            Shells ({project.shells.length})
+          </h3>
+          <button type="button" onClick={addShell} className="qs-btn qs-btn-primary !py-1 !px-2 !text-xs">
+            <Plus className="w-3.5 h-3.5" />
+            Add
+          </button>
+        </div>
+        <div className="p-2 flex xl:flex-col gap-1.5 overflow-x-auto xl:overflow-y-auto">
+          {project.shells.length === 0 ? (
+            <div className="text-xs qs-muted p-2">No shells yet.</div>
+          ) : (
+            project.shells.map((shl) => {
+              const active = selectedShell?.id === shl.id;
+              return (
+                <button
+                  key={shl.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedId('shellId', shl.id);
+                    setSelectedAreaId(null);
+                  }}
+                  className={`text-left rounded-lg px-2.5 py-2 border shrink-0 xl:shrink xl:w-full transition-colors cursor-pointer ${
+                    active ? 'bg-sky-500/15 border-sky-500/40' : 'border-transparent hover:bg-slate-500/10'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <span className="text-xs font-semibold truncate">{shl.title}</span>
+                    <span className="text-[10px] font-mono qs-muted uppercase shrink-0">{shl.density}</span>
+                  </div>
+                  <div className="text-[10px] font-mono qs-muted mt-0.5">{shl.id}</div>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* Main canvas + Nav Rules */}
+      {!selectedShell ? (
+        <div className="flex-1 py-16 text-center text-sm qs-muted">
+          Create or select a Shell to design its equal-square layout areas.
+        </div>
+      ) : (
+        <>
+          <div className="flex-1 p-4 space-y-4 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
+                <input
+                  type="text"
+                  aria-label="Shell title"
+                  value={selectedShell.title}
+                  onChange={(e) =>
+                    updateProject(
+                      (prev) => ({
+                        ...prev,
+                        shells: prev.shells.map((s) =>
+                          s.id === selectedShell.id ? { ...s, title: e.target.value } : s,
+                        ),
+                      }),
+                      { coalesceKey: `shl-title:${selectedShell.id}` },
+                    )
+                  }
+                  className="qs-input !w-auto min-w-[180px] font-semibold"
+                />
+                <EntityBadge id={selectedShell.id} idOnly size="sm" />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex rounded-lg border qs-border overflow-hidden">
+                  {DENSITY_ORDER.map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => changeDensity(d)}
+                      className={`px-2.5 py-1.5 text-[11px] font-mono cursor-pointer transition-colors ${
+                        selectedShell.density === d
+                          ? 'bg-sky-600 text-white font-semibold'
+                          : 'qs-surface-2 qs-muted hover:opacity-90'
+                      }`}
+                    >
+                      {GRID_DIMS[d].label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    createArea(findOpenSlot(selectedShell.areas, selectedShell.density, 4, 4))
+                  }
+                  className="qs-btn !py-1.5 !text-xs"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Area
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteId(selectedShell.id)}
+                  className="qs-btn qs-btn-danger !p-1.5"
+                  aria-label={`Delete ${selectedShell.id}`}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <SquareGridCanvas
+              density={selectedShell.density}
+              items={selectedShell.areas}
+              selectedId={activeAreaId}
+              onSelect={setSelectedAreaId}
+              onUpdateRect={updateAreaRect}
+              onCreateRect={createArea}
+              onDeleteSelected={activeAreaId ? () => deleteArea(activeAreaId) : undefined}
+              ariaLabel={`${selectedShell.title} layout grid`}
+              renderItem={(area, isSelected) => {
+                const defaultCmp = project.components.find((c) => c.id === area.defaultComponentId);
+                return (
+                  <div
+                    className={`w-full h-full border rounded p-2 flex flex-col justify-between overflow-hidden ${
+                      isSelected
+                        ? 'bg-sky-500/20 border-sky-400'
+                        : 'bg-sky-500/10 border-sky-500/50'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold truncate">{area.name}</div>
+                      <div className="text-[10px] font-mono text-sky-600 dark:text-sky-300 opacity-80">
+                        {area.id}
+                      </div>
+                      {defaultCmp && (
+                        <div className="mt-1 max-w-full">
+                          <EntityBadge id={defaultCmp.id} />
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-[10px] font-mono qs-muted">
+                      ({area.x},{area.y}) {area.w}×{area.h}
+                    </div>
+                  </div>
+                );
+              }}
+            />
+
+            {/* Shell metadata & Nav Rules */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
+              <section className="qs-panel rounded-xl p-4 space-y-3 min-w-0">
+                <h4 className="text-xs font-semibold uppercase tracking-wider qs-muted">Shell Metadata</h4>
+                <MentionTextarea
+                  rows={2}
+                  value={selectedShell.description}
+                  onChange={(val) =>
+                    updateProject(
+                      (prev) => ({
+                        ...prev,
+                        shells: prev.shells.map((s) =>
+                          s.id === selectedShell.id ? { ...s, description: val } : s,
+                        ),
+                      }),
+                      { coalesceKey: `shl-desc:${selectedShell.id}` },
+                    )
+                  }
+                />
+                <MultiLinkPicker
+                  label="Roles"
+                  selectedIds={selectedShell.roleIds}
+                  options={roleOptions}
+                  onChange={(ids) =>
+                    updateProject((prev) => ({
+                      ...prev,
+                      shells: prev.shells.map((s) =>
+                        s.id === selectedShell.id ? { ...s, roleIds: ids } : s,
+                      ),
+                    }))
+                  }
+                />
+                <MultiLinkPicker
+                  label="Features"
+                  selectedIds={selectedShell.featureIds}
+                  options={featureOptions}
+                  placeholder="Add feature"
+                  onChange={(ids) =>
+                    updateProject((prev) => ({
+                      ...prev,
+                      shells: prev.shells.map((s) =>
+                        s.id === selectedShell.id ? { ...s, featureIds: ids } : s,
+                      ),
+                    }))
+                  }
+                />
+                <MultiLinkPicker
+                  label="Reference Mockups / Assets"
+                  selectedIds={selectedShell.assetIds ?? []}
+                  options={assetOptions}
+                  placeholder="Link asset"
+                  onChange={(ids) =>
+                    updateProject((prev) => ({
+                      ...prev,
+                      shells: prev.shells.map((s) =>
+                        s.id === selectedShell.id ? { ...s, assetIds: ids } : s,
+                      ),
+                    }))
+                  }
+                />
+                {linkedAssets.length > 0 && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {linkedAssets.map((asset) => (
+                      <button
+                        key={asset.id}
+                        type="button"
+                        data-asset-thumb={asset.id}
+                        onClick={() => setLightboxAsset(asset)}
+                        className="group rounded-lg border qs-border overflow-hidden bg-slate-900/20 hover:border-fuchsia-400 transition-colors cursor-pointer text-left w-28"
+                      >
+                        <img
+                          src={asset.dataUrl}
+                          alt={asset.title}
+                          className="w-full h-16 object-cover bg-slate-950/40"
+                        />
+                        <div className="px-1.5 py-1 text-[10px] truncate font-medium">
+                          {asset.title}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section className="qs-panel rounded-xl p-4 space-y-3 min-w-0">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider qs-muted">
+                    Navigation Rules ({selectedShell.navRules.length})
+                  </h4>
+                  <button type="button" onClick={addNavRule} className="qs-btn !py-1 !px-2 !text-xs">
+                    <Plus className="w-3.5 h-3.5" />
+                    Rule
+                  </button>
+                </div>
+                {selectedShell.navRules.length === 0 ? (
+                  <p className="text-xs qs-muted italic">No navigation rules yet.</p>
+                ) : (
+                  <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
+                    {selectedShell.navRules.map((rule) => (
+                      <div
+                        key={rule.id}
+                        className="rounded-lg border qs-border-subtle qs-surface-2/40 p-2.5 space-y-2"
+                      >
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            placeholder="Trigger (e.g. On app launch)"
+                            value={rule.trigger}
+                            onChange={(e) =>
+                              updateProject(
+                                (prev) => ({
+                                  ...prev,
+                                  shells: prev.shells.map((s) =>
+                                    s.id === selectedShell.id
+                                      ? {
+                                          ...s,
+                                          navRules: s.navRules.map((r) =>
+                                            r.id === rule.id ? { ...r, trigger: e.target.value } : r,
+                                          ),
+                                        }
+                                      : s,
+                                  ),
+                                }),
+                                { coalesceKey: `nav-trig:${rule.id}` },
+                              )
+                            }
+                            className="qs-input !py-1 !text-xs font-medium"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateProject((prev) => ({
+                                ...prev,
+                                shells: prev.shells.map((s) =>
+                                  s.id === selectedShell.id
+                                    ? { ...s, navRules: s.navRules.filter((r) => r.id !== rule.id) }
+                                    : s,
+                                ),
+                              }))
+                            }
+                            className="qs-btn qs-btn-danger !p-1"
+                            aria-label="Delete rule"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 min-w-0">
+                          <Select
+                            ariaLabel="Target shell"
+                            size="xs"
+                            value={rule.targetShellId ?? ''}
+                            placeholder="Target Shell..."
+                            onChange={(val) =>
+                              updateProject((prev) => ({
+                                ...prev,
+                                shells: prev.shells.map((s) =>
+                                  s.id === selectedShell.id
+                                    ? {
+                                        ...s,
+                                        navRules: s.navRules.map((r) =>
+                                          r.id === rule.id
+                                            ? { ...r, targetShellId: val || undefined }
+                                            : r,
+                                        ),
+                                      }
+                                    : s,
+                                ),
+                              }))
+                            }
+                            options={[
+                              { value: '', label: 'Target Shell...' },
+                              ...project.shells.map((sh) => ({
+                                value: sh.id,
+                                label: `${sh.title} (${sh.id})`,
+                              })),
+                            ]}
+                          />
+                          <Select
+                            ariaLabel="Target area"
+                            size="xs"
+                            value={rule.targetAreaId ?? ''}
+                            placeholder="Target Area..."
+                            onChange={(val) =>
+                              updateProject((prev) => ({
+                                ...prev,
+                                shells: prev.shells.map((s) =>
+                                  s.id === selectedShell.id
+                                    ? {
+                                        ...s,
+                                        navRules: s.navRules.map((r) =>
+                                          r.id === rule.id
+                                            ? { ...r, targetAreaId: val || undefined }
+                                            : r,
+                                        ),
+                                      }
+                                    : s,
+                                ),
+                              }))
+                            }
+                            options={[
+                              { value: '', label: 'Target Area...' },
+                              ...allAreas.map((a) => ({
+                                value: a.id,
+                                label: `${a.label} (${a.id})`,
+                              })),
+                            ]}
+                          />
+                          <Select
+                            ariaLabel="Load component"
+                            size="xs"
+                            value={rule.loadComponentId ?? ''}
+                            placeholder="Load Component..."
+                            onChange={(val) =>
+                              updateProject((prev) => ({
+                                ...prev,
+                                shells: prev.shells.map((s) =>
+                                  s.id === selectedShell.id
+                                    ? {
+                                        ...s,
+                                        navRules: s.navRules.map((r) =>
+                                          r.id === rule.id
+                                            ? { ...r, loadComponentId: val || undefined }
+                                            : r,
+                                        ),
+                                      }
+                                    : s,
+                                ),
+                              }))
+                            }
+                            options={[
+                              { value: '', label: 'Load Component...' },
+                              ...project.components.map((c) => ({
+                                value: c.id,
+                                label: `${c.title} (${c.id})`,
+                              })),
+                            ]}
+                          />
+                        </div>
+
+                        <MultiLinkPicker
+                          selectedIds={rule.roleIds}
+                          options={roleOptions}
+                          placeholder="Restrict role"
+                          onChange={(ids) =>
+                            updateProject((prev) => ({
+                              ...prev,
+                              shells: prev.shells.map((s) =>
+                                s.id === selectedShell.id
+                                  ? {
+                                      ...s,
+                                      navRules: s.navRules.map((r) =>
+                                        r.id === rule.id ? { ...r, roleIds: ids } : r,
+                                      ),
+                                    }
+                                  : s,
+                              ),
+                            }))
+                          }
+                        />
+                        <MentionTextarea
+                          rows={1}
+                          placeholder="Notes..."
+                          value={rule.notes ?? ''}
+                          onChange={(val) =>
+                            updateProject(
+                              (prev) => ({
+                                ...prev,
+                                shells: prev.shells.map((s) =>
+                                  s.id === selectedShell.id
+                                    ? {
+                                        ...s,
+                                        navRules: s.navRules.map((r) =>
+                                          r.id === rule.id ? { ...r, notes: val } : r,
+                                        ),
+                                      }
+                                    : s,
+                                ),
+                              }),
+                              { coalesceKey: `nav-note:${rule.id}` },
+                            )
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          </div>
+
+          {/* Right inspector */}
+          <aside className="w-full xl:w-80 shrink-0 border-t xl:border-t-0 xl:border-l qs-border-subtle qs-panel p-4 space-y-4 overflow-y-auto">
+            {selectedArea ? (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <EntityBadge id={`${selectedShell.id}/${selectedArea.id}`} />
+                    <span className="text-xs font-semibold">Area Inspector</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => deleteArea(selectedArea.id)}
+                    className="qs-btn qs-btn-danger !p-1"
+                    aria-label="Delete area"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <label className="space-y-1 block">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted">Name</span>
+                  <input
+                    type="text"
+                    value={selectedArea.name}
+                    onChange={(e) =>
+                      updateArea(selectedArea.id, { name: e.target.value }, `area-name:${selectedArea.id}`)
+                    }
+                    className="qs-input"
+                  />
+                </label>
+
+                <div className="space-y-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted">
+                    Grid Position &amp; Size
+                  </span>
+                  <GridSteppers
+                    rect={selectedArea}
+                    density={selectedShell.density}
+                    onChange={(rect) => updateAreaRect(selectedArea.id, rect)}
+                  />
+                </div>
+
+                <label className="space-y-1 block">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted">
+                    Default Component
+                  </span>
+                  <Select
+                    ariaLabel="Default component"
+                    size="xs"
+                    value={selectedArea.defaultComponentId ?? ''}
+                    placeholder="(Empty area)"
+                    onChange={(val) =>
+                      updateArea(selectedArea.id, {
+                        defaultComponentId: val || undefined,
+                      })
+                    }
+                    options={[
+                      { value: '', label: '(Empty area)' },
+                      ...project.components.map((c) => ({
+                        value: c.id,
+                        label: `${c.title} (${c.id})`,
+                      })),
+                    ]}
+                    className="min-h-[36px]"
+                  />
+                </label>
+
+                <MultiLinkPicker
+                  label="Linked Features"
+                  popoverAlign="right"
+                  placeholder="Add feature"
+                  selectedIds={selectedArea.featureIds}
+                  options={featureOptions}
+                  onChange={(ids) => updateArea(selectedArea.id, { featureIds: ids })}
+                />
+
+                <MultiLinkPicker
+                  label="Linked Schemas"
+                  popoverAlign="right"
+                  placeholder="Add schema"
+                  selectedIds={selectedArea.schemaIds}
+                  options={schemaOptions}
+                  onChange={(ids) => updateArea(selectedArea.id, { schemaIds: ids })}
+                />
+              </div>
+            ) : (
+              <div className="text-xs qs-muted rounded-lg border qs-border-subtle p-3">
+                Select an Area on the grid (or drag empty cells to draw one) to inspect its bounds, default Component, and links.
+              </div>
+            )}
+
+            <BacklinksPanel entityId={selectedShell.id} />
+          </aside>
+        </>
+      )}
+
+      <SafeDeleteModal
+        entityId={pendingDeleteId}
+        entityTitle={project.shells.find((s) => s.id === pendingDeleteId)?.title}
+        onCancel={() => setPendingDeleteId(null)}
+        onConfirm={confirmDeleteShell}
+      />
+      <AssetLightbox asset={lightboxAsset} onClose={() => setLightboxAsset(null)} />
+    </div>
+  );
+};

@@ -1,0 +1,958 @@
+import JSZip from 'jszip';
+import type { BlockAction, SlothSpecsProject, ShellDef, ComponentDef } from '../model/types';
+import { formatFunctionSignature, formatTypeRef, slugify } from '../model/ids';
+import { GRID_DIMS } from '../model/grid';
+import {
+  AUDIT_RULE_LABELS,
+  buildTraceabilityIndex,
+  buildTraceabilityMatrix,
+  MENTION_REGEX,
+} from './traceability';
+import {
+  generateModuleArchitectureDiagram,
+  generateNavigationFlowchart,
+  generateSchemaErDiagram,
+} from './mermaid';
+import { renderComponentToSvg, renderShellToSvg } from './svgWireframe';
+import {
+  buildSystemGraph,
+  computeGraphLayout,
+  DEFAULT_SYSTEM_GRAPH_KINDS,
+} from './graphLayout';
+import { renderGraphToSvg } from './graphSvg';
+import {
+  assetExportFilename,
+  computeContrastRatio,
+  contrastGrade,
+  dataUrlToBytes,
+  formatByteSize,
+  generateDesignSystemCss,
+} from './designSystem';
+
+export interface ExportFile {
+  path: string;
+  content: string;
+  kind: 'markdown' | 'svg' | 'binary';
+  dataUrl?: string;
+}
+
+function featureFilename(id: string, title: string): string {
+  return `${id}-${slugify(title)}.md`;
+}
+
+function wireframeFilename(id: string, title: string): string {
+  return `${id}-${slugify(title)}.svg`;
+}
+
+function formatActionSummary(action?: BlockAction): string {
+  if (!action) return '—';
+  switch (action.type) {
+    case 'load_component':
+      return `Load ${action.componentId} into ${action.targetAreaId}${action.targetShellId ? ` (${action.targetShellId})` : ''}`;
+    case 'switch_shell':
+      return `Switch to ${action.targetShellId}`;
+    case 'open_modal':
+      return `Open modal ${action.componentId}`;
+    case 'call_resource':
+      return `Call \`${action.resourceRef}()\``;
+  }
+}
+
+function resolveMentionsToWikiLinks(
+  text: string,
+  project: SlothSpecsProject,
+  fromSubdir: boolean,
+): string {
+  if (!text) return '';
+  const prefix = fromSubdir ? '../' : './';
+  const featMap = new Map(project.features.map((f) => [f.id, f]));
+  return text.replace(new RegExp(MENTION_REGEX.source, 'g'), (_full, id: string) => {
+    const anchor = id.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    if (id.startsWith('SCH-')) return `[\`${id}\`](${prefix}data-model.md#${anchor})`;
+    if (id.startsWith('RES-')) {
+      const parent = id.split('.')[0].toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      return `[\`${id}\`](${prefix}resources.md#${parent})`;
+    }
+    if (id.startsWith('ROLE-')) return `[\`${id}\`](${prefix}roles.md#${anchor})`;
+    if (id.startsWith('FEAT-')) {
+      const f = featMap.get(id);
+      if (f) {
+        const target = fromSubdir
+          ? `./${featureFilename(f.id, f.title)}`
+          : `./features/${featureFilename(f.id, f.title)}`;
+        return `[\`${id}\`](${target})`;
+      }
+      return `\`${id}\``;
+    }
+    if (id.startsWith('REQ-')) {
+      const m = /^REQ-(\d+)\./.exec(id);
+      const feat = m ? featMap.get(`FEAT-${m[1]}`) : undefined;
+      if (feat) {
+        const target = fromSubdir
+          ? `./${featureFilename(feat.id, feat.title)}#${anchor}`
+          : `./features/${featureFilename(feat.id, feat.title)}#${anchor}`;
+        return `[\`${id}\`](${target})`;
+      }
+      return `\`${id}\``;
+    }
+    if (id.startsWith('SHL-') || id.startsWith('CMP-')) {
+      return `[\`${id}\`](${prefix}ui-ux.md#${anchor})`;
+    }
+    if (id.startsWith('MOD-')) return `[\`${id}\`](${prefix}modules.md#${anchor})`;
+    if (id.startsWith('ADR-')) return `[\`${id}\`](${prefix}architecture.md#${anchor})`;
+    if (id.startsWith('CLR-') || id.startsWith('TOK-') || id.startsWith('RULE-') || id.startsWith('AST-')) {
+      return `[\`${id}\`](${prefix}design-system.md#${anchor})`;
+    }
+    return `\`${id}\``;
+  });
+}
+
+function buildCompactAsciiGrid(
+  density: 'sm' | 'md' | 'lg',
+  items: Array<{ x: number; y: number; w: number; h: number; tag: string }>,
+): string {
+  const { cols, rows } = GRID_DIMS[density];
+  const grid: string[][] = Array.from({ length: rows }, () => Array.from({ length: cols }, () => '.'));
+  for (const item of items) {
+    const ch = item.tag.slice(0, 1).toUpperCase() || '#';
+    for (let y = item.y; y < Math.min(rows, item.y + item.h); y += 1) {
+      for (let x = item.x; x < Math.min(cols, item.x + item.w); x += 1) {
+        grid[y][x] = ch;
+      }
+    }
+  }
+  return grid.map((row) => row.join('')).join('\n');
+}
+
+function buildAgentsMd(project: SlothSpecsProject): string {
+  const featLines = project.features
+    .map((f) => `- [${f.id} — ${f.title}](docs/features/${featureFilename(f.id, f.title)}) (\`${f.priority}\`)`)
+    .join('\n');
+
+  return [
+    `# ${project.name} — Agent Instructions`,
+    '',
+    '## Source of Truth',
+    '- Read [docs/architecture.md](docs/architecture.md) first as the authoritative architecture, module boundary, and decision record.',
+    '- Follow [docs/data-model.md](docs/data-model.md) for all data shapes (`ref(SCH-XX)` — never duplicate embedded schemas).',
+    '- Follow [docs/resources.md](docs/resources.md) for typed external API/sensor/service contracts.',
+    '- Follow [docs/ui-ux.md](docs/ui-ux.md) and `docs/wireframes/*.svg` for coarse shell layouts and click-through navigation.',
+    '- Follow [docs/design-system.md](docs/design-system.md) for color palette, custom tokens, design rules, and `docs/assets/*` reference mockups.',
+    '- Check [docs/traceability.md](docs/traceability.md) to verify every feature, schema, resource, role, component, and module aligns.',
+    '',
+    '## Execution Guidelines',
+    '1. Build in **vertical slices**, implementing one Feature (`FEAT-XX`) end-to-end at a time with tests.',
+    '2. Keep stable IDs (`SCH-XX`, `RES-XX`, `ROLE-XX`, `FEAT-XX`, `REQ-XX.Y`, `SHL-XX`, `CMP-XX`, `MOD-XX`, `ADR-XX`) referenced in code comments or commit notes where helpful.',
+    '3. Respect each module\'s **"Does NOT own"** boundary in [docs/modules.md](docs/modules.md).',
+    '',
+    '## Feature Specs',
+    featLines || '- (No features defined yet.)',
+    '',
+  ].join('\n');
+}
+
+function buildArchitectureMd(project: SlothSpecsProject): string {
+  const modArchDiagram = generateModuleArchitectureDiagram(project);
+  const stackItems = project.overview.stackItems ?? [];
+  const legacyStack = project.overview.stack;
+  const cc = project.overview.crossCutting;
+
+  const stackSection =
+    stackItems.length > 0
+      ? [
+          '| Category | Product / Technology |',
+          '| :--- | :--- |',
+          ...stackItems.map((item) => `| ${item.category} | ${item.name || '—'} |`),
+        ].join('\n')
+      : legacyStack
+        ? [
+            '| Category | Product / Technology |',
+            '| :--- | :--- |',
+            `| Frontend | ${legacyStack.frontend || '—'} |`,
+            `| Backend | ${legacyStack.backend || '—'} |`,
+            `| Database / Storage | ${legacyStack.database || '—'} |`,
+            `| Auth / Identity | ${legacyStack.auth || '—'} |`,
+            `| Infrastructure / Deploy | ${legacyStack.deployment || '—'} |`,
+          ].join('\n')
+        : '_None listed._';
+
+  const moduleRows =
+    project.modules.length > 0
+      ? project.modules
+          .map((m) => {
+            const owns = [
+              ...m.featureIds,
+              ...m.shellIds,
+              ...m.componentIds,
+              ...m.resourceIds,
+            ].join(', ');
+            return `| \`${m.id}\` ${m.title} | ${m.platform || '—'} | ${owns || '—'} | ${m.doesNotOwn || '—'} |`;
+          })
+          .join('\n')
+      : '| — | — | — | — |';
+
+  const adrSection =
+    project.overview.decisions.length > 0
+      ? project.overview.decisions
+          .map(
+            (d) =>
+              `### ${d.id}: ${d.title}\n- **Decision:** ${resolveMentionsToWikiLinks(d.decision, project, false)}\n- **Rationale:** ${resolveMentionsToWikiLinks(d.rationale, project, false)}`,
+          )
+          .join('\n\n')
+      : '_No architecture decision records captured yet._';
+
+  const priorityRank = { must: 0, should: 1, nice: 2 };
+  const orderedFeatures = [...project.features].sort(
+    (a, b) => priorityRank[a.priority] - priorityRank[b.priority] || a.id.localeCompare(b.id),
+  );
+  const buildOrder =
+    orderedFeatures.length > 0
+      ? orderedFeatures
+          .map(
+            (f, i) =>
+              `${i + 1}. [\`${f.id}\` — ${f.title}](./features/${featureFilename(f.id, f.title)}) (\`${f.priority}\`, ${f.requirements.length} reqs)`,
+          )
+          .join('\n')
+      : '_No features defined yet._';
+
+  return [
+    `# ${project.name} — Architecture`,
+    '',
+    '## Project Summary',
+    resolveMentionsToWikiLinks(project.overview.summary || '_No summary provided._', project, false),
+    '',
+    '## Tech Stack',
+    stackSection,
+    '',
+    '## Non-Negotiables & Hard Constraints',
+    project.overview.nonNegotiables.length > 0
+      ? project.overview.nonNegotiables
+          .map((n) => `- ${resolveMentionsToWikiLinks(n, project, false)}`)
+          .join('\n')
+      : '- _None listed._',
+    '',
+    '## Module Architecture Diagram',
+    '![Module Architecture](./wireframes/architecture-modules.svg)',
+    '',
+    '```mermaid',
+    modArchDiagram,
+    '```',
+    '',
+    '## Module Responsibilities',
+    '| Module | Platform | Owns | Does NOT Own |',
+    '| :--- | :--- | :--- | :--- |',
+    moduleRows,
+    '',
+    '## Cross-Cutting Concerns',
+    `- **Auth:** ${resolveMentionsToWikiLinks(cc.auth || '—', project, false)}`,
+    `- **Error Handling:** ${resolveMentionsToWikiLinks(cc.errorHandling || '—', project, false)}`,
+    `- **Testing:** ${resolveMentionsToWikiLinks(cc.testing || '—', project, false)}`,
+    `- **Security:** ${resolveMentionsToWikiLinks(cc.security || '—', project, false)}`,
+    '',
+    '## Decision Log (ADRs)',
+    adrSection,
+    '',
+    '## Wiki Index',
+    '- [data-model.md](./data-model.md) — Schemas & ER diagram',
+    '- [resources.md](./resources.md) — External APIs, sensors, services & typed functions',
+    '- [roles.md](./roles.md) — User roles & personas',
+    '- [modules.md](./modules.md) — Deployable module details & dependencies',
+    '- [ui-ux.md](./ui-ux.md) — Shells, components, nav flowchart & wireframe SVGs',
+    '- [design-system.md](./design-system.md) — Palette, custom tokens, CSS variables, rules & assets',
+    '- [traceability.md](./traceability.md) — Traceability matrix & Health Audit',
+    '',
+    '## Recommended Feature Build Order',
+    buildOrder,
+    '',
+  ].join('\n');
+}
+
+function buildDataModelMd(project: SlothSpecsProject): string {
+  const schemaTitles: Record<string, string> = {};
+  for (const s of project.schemas) schemaTitles[s.id] = s.title;
+
+  const sections =
+    project.schemas.length > 0
+      ? project.schemas
+          .map((s) => {
+            const rows =
+              s.props.length > 0
+                ? s.props
+                    .map(
+                      (p) =>
+                        `| \`${p.name}\` | \`${formatTypeRef(p.type, { schemaTitles })}\` | ${p.type.optional ? 'Yes' : 'No'} | ${p.notes ? resolveMentionsToWikiLinks(p.notes, project, false) : '—'} |`,
+                    )
+                    .join('\n')
+                : '| _none_ | — | — | — |';
+            return [
+              `## ${s.id}: ${s.title}`,
+              s.description ? resolveMentionsToWikiLinks(s.description, project, false) : '',
+              '',
+              '| Property | Type | Optional | Notes |',
+              '| :--- | :--- | :--- | :--- |',
+              rows,
+            ].join('\n');
+          })
+          .join('\n\n')
+      : '_No schemas defined yet._';
+
+  return [
+    `# ${project.name} — Data Model`,
+    '',
+    '> Schemas reference other schemas strictly via `ref(SCH-XX)` (never embedded copies).',
+    '',
+    '## Entity-Relationship Diagram',
+    '![Schema Reference Graph](./wireframes/data-model-er.svg)',
+    '',
+    '```mermaid',
+    generateSchemaErDiagram(project),
+    '```',
+    '',
+    sections,
+    '',
+  ].join('\n');
+}
+
+function buildResourcesMd(project: SlothSpecsProject): string {
+  const schemaTitles: Record<string, string> = {};
+  for (const s of project.schemas) schemaTitles[s.id] = s.title;
+
+  const body =
+    project.resources.length > 0
+      ? project.resources
+          .map((r) => {
+            const fnRows =
+              r.functions.length > 0
+                ? r.functions
+                    .map((fn) => {
+                      const sig = formatFunctionSignature(r, fn);
+                      const inputs =
+                        fn.inputs.length > 0
+                          ? fn.inputs
+                              .map((inp) => {
+                                const typeStr = formatTypeRef(inp.type, { schemaTitles });
+                                const link =
+                                  inp.type.kind === 'ref' && inp.type.refSchemaId
+                                    ? ` ([${inp.type.refSchemaId}](./data-model.md#${inp.type.refSchemaId.toLowerCase()}))`
+                                    : '';
+                                return `\`${inp.name}: ${typeStr}\`${link}`;
+                              })
+                              .join(', ')
+                          : '—';
+                      const ret = fn.returns
+                        ? `\`${formatTypeRef(fn.returns, { schemaTitles })}\`${
+                            fn.returns.kind === 'ref' && fn.returns.refSchemaId
+                              ? ` ([${fn.returns.refSchemaId}](./data-model.md#${fn.returns.refSchemaId.toLowerCase()}))`
+                              : ''
+                          }`
+                        : '`void`';
+                      return `| \`${sig}\` | ${inputs} | ${ret} | ${resolveMentionsToWikiLinks(fn.description || '—', project, false)} |`;
+                    })
+                    .join('\n')
+                : '| _none_ | — | — | — |';
+
+            return [
+              `## ${r.id}: ${r.title}`,
+              `- **Kind:** \`${r.kind}\``,
+              r.description ? `- **Description:** ${resolveMentionsToWikiLinks(r.description, project, false)}` : '',
+              '',
+              '| Signature | Inputs | Returns | Description |',
+              '| :--- | :--- | :--- | :--- |',
+              fnRows,
+            ]
+              .filter(Boolean)
+              .join('\n');
+          })
+          .join('\n\n')
+      : '_No resources defined yet._';
+
+  return [`# ${project.name} — Resources & Interfaces`, '', body, ''].join('\n');
+}
+
+function buildRolesMd(project: SlothSpecsProject): string {
+  const index = buildTraceabilityIndex(project);
+  const body =
+    project.roles.length > 0
+      ? project.roles
+          .map((role) => {
+            const incoming = index.incoming.get(role.id) ?? [];
+            const linkedFeatures = Array.from(
+              new Set(incoming.filter((e) => e.fromKind === 'feature').map((e) => e.fromId)),
+            );
+            const linkedShells = Array.from(
+              new Set(incoming.filter((e) => e.fromKind === 'shell').map((e) => e.fromId)),
+            );
+            return [
+              `## ${role.id}: ${role.title}`,
+              `- **Relationship:** ${resolveMentionsToWikiLinks(role.relationship || '—', project, false)}`,
+              `- **Goals:** ${resolveMentionsToWikiLinks(role.goals || '—', project, false)}`,
+              `- **Permissions:** ${resolveMentionsToWikiLinks(role.permissions || '—', project, false)}`,
+              `- **Out of Scope:** ${resolveMentionsToWikiLinks(role.outOfScope || '—', project, false)}`,
+              `- **Linked Features:** ${linkedFeatures.length > 0 ? linkedFeatures.join(', ') : '—'}`,
+              `- **Linked Shells:** ${linkedShells.length > 0 ? linkedShells.join(', ') : '—'}`,
+            ].join('\n');
+          })
+          .join('\n\n')
+      : '_No roles defined yet._';
+
+  return [`# ${project.name} — Roles & Personas`, '', body, ''].join('\n');
+}
+
+function buildModulesMd(project: SlothSpecsProject): string {
+  const body =
+    project.modules.length > 0
+      ? project.modules
+          .map((mod) => {
+            const deps =
+              mod.dependsOn.length > 0
+                ? mod.dependsOn
+                    .map((d) => `\`${d.moduleId}\`${d.via ? ` via ${d.via}` : ''}`)
+                    .join(', ')
+                : '—';
+            return [
+              `## ${mod.id}: ${mod.title}`,
+              `- **Platform:** ${mod.platform || '—'}`,
+              `- **Description:** ${resolveMentionsToWikiLinks(mod.description || '—', project, false)}`,
+              `- **Does NOT Own:** ${resolveMentionsToWikiLinks(mod.doesNotOwn || '—', project, false)}`,
+              `- **Features:** ${mod.featureIds.join(', ') || '—'}`,
+              `- **Shells:** ${mod.shellIds.join(', ') || '—'}`,
+              `- **Components:** ${mod.componentIds.join(', ') || '—'}`,
+              `- **Resources:** ${mod.resourceIds.join(', ') || '—'}`,
+              `- **Schemas:** ${mod.schemaIds.join(', ') || '—'}`,
+              `- **Roles:** ${mod.roleIds.join(', ') || '—'}`,
+              `- **Depends On:** ${deps}`,
+            ].join('\n');
+          })
+          .join('\n\n')
+      : '_No deployable modules defined yet._';
+
+  return [
+    `# ${project.name} — Deployable Modules`,
+    '',
+    '## Architecture Diagram',
+    '![Module Architecture](./wireframes/architecture-modules.svg)',
+    '',
+    '```mermaid',
+    generateModuleArchitectureDiagram(project),
+    '```',
+    '',
+    body,
+    '',
+  ].join('\n');
+}
+
+function buildShellDocBlock(shl: ShellDef, project: SlothSpecsProject, includeSvgLink: boolean): string {
+  const dims = GRID_DIMS[shl.density];
+  const areaRows =
+    shl.areas.length > 0
+      ? shl.areas
+          .map(
+            (a) =>
+              `| \`${a.id}\` | ${a.name} | \`(${a.x},${a.y}) ${a.w}×${a.h}\` | ${a.defaultComponentId ?? '—'} | ${a.featureIds.join(', ') || '—'} | ${a.schemaIds.join(', ') || '—'} |`,
+          )
+          .join('\n')
+      : '| — | — | — | — | — | — |';
+  const navRows =
+    shl.navRules.length > 0
+      ? shl.navRules
+          .map(
+            (n) =>
+              `| ${n.trigger} | ${n.roleIds.join(', ') || 'All'} | ${n.targetShellId ?? '—'} | ${n.targetAreaId ?? '—'} | ${n.loadComponentId ?? '—'} | ${resolveMentionsToWikiLinks(n.notes || '—', project, false)} |`,
+          )
+          .join('\n')
+      : '| — | — | — | — | — | — |';
+
+  const svgFile = wireframeFilename(shl.id, shl.title);
+  const visual = includeSvgLink
+    ? `![${shl.id} ${shl.title}](./wireframes/${svgFile})`
+    : [
+        '```text',
+        buildCompactAsciiGrid(
+          shl.density,
+          shl.areas.map((a) => ({ x: a.x, y: a.y, w: a.w, h: a.h, tag: a.name || a.id })),
+        ),
+        '```',
+      ].join('\n');
+
+  const assetLines = (shl.assetIds ?? []).map((id) => {
+    const asset = project.designSystem?.assets.find((a) => a.id === id);
+    if (!asset) return `- \`${id}\``;
+    return includeSvgLink
+      ? `- ![${asset.title}](./assets/${assetExportFilename(asset)}) (\`${asset.id}\` — ${asset.title})`
+      : `- \`${asset.id}\` — ${asset.title} (\`docs/assets/${assetExportFilename(asset)}\`)`;
+  });
+
+  return [
+    `### ${shl.id}: ${shl.title}`,
+    `- **Grid:** \`${shl.density}\` (${dims.cols}×${dims.rows} equal squares)`,
+    shl.description ? `- **Description:** ${resolveMentionsToWikiLinks(shl.description, project, false)}` : '',
+    '',
+    visual,
+    assetLines.length > 0 ? `\n**Reference Assets**\n\n${assetLines.join('\n')}` : '',
+    '',
+    '| Area | Name | Rect | Default Component | Features | Schemas |',
+    '| :--- | :--- | :--- | :--- | :--- | :--- |',
+    areaRows,
+    '',
+    '**Navigation Rules**',
+    '',
+    '| Trigger | Roles | Target Shell | Target Area | Load Component | Notes |',
+    '| :--- | :--- | :--- | :--- | :--- | :--- |',
+    navRows,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function buildComponentDocBlock(cmp: ComponentDef, project: SlothSpecsProject, includeSvgLink: boolean): string {
+  const dims = GRID_DIMS[cmp.density];
+  const blockRows =
+    cmp.blocks.length > 0
+      ? cmp.blocks
+          .map((b) => {
+            const schema = b.schemaId
+              ? b.schemaProp
+                ? `\`${b.schemaId}.${b.schemaProp}\``
+                : `\`${b.schemaId}\``
+              : '—';
+            const links = [...b.featureIds, ...b.reqIds].join(', ') || '—';
+            const slotNote = b.slotComponentId ? `Slot → \`${b.slotComponentId}\`` : '';
+            const actionOrSlot = [slotNote, b.action ? formatActionSummary(b.action) : '']
+              .filter(Boolean)
+              .join('; ') || '—';
+            return `| \`${b.controlType}\` | ${b.label || '—'} | \`(${b.x},${b.y}) ${b.w}×${b.h}\` | ${schema} | ${links} | ${actionOrSlot} |`;
+          })
+          .join('\n')
+      : '| — | — | — | — | — | — |';
+
+  const svgFile = wireframeFilename(cmp.id, cmp.title);
+  const visual = includeSvgLink
+    ? `![${cmp.id} ${cmp.title}](./wireframes/${svgFile})`
+    : [
+        '```text',
+        buildCompactAsciiGrid(
+          cmp.density,
+          cmp.blocks.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h, tag: b.label || b.controlType })),
+        ),
+        '```',
+      ].join('\n');
+
+  const assetLines = (cmp.assetIds ?? []).map((id) => {
+    const asset = project.designSystem?.assets.find((a) => a.id === id);
+    if (!asset) return `- \`${id}\``;
+    return includeSvgLink
+      ? `- ![${asset.title}](./assets/${assetExportFilename(asset)}) (\`${asset.id}\` — ${asset.title})`
+      : `- \`${asset.id}\` — ${asset.title} (\`docs/assets/${assetExportFilename(asset)}\`)`;
+  });
+
+  return [
+    `### ${cmp.id}: ${cmp.title} (${cmp.kind})`,
+    `- **Grid:** \`${cmp.density}\` (${dims.cols}×${dims.rows} equal squares)`,
+    cmp.description ? `- **Description:** ${resolveMentionsToWikiLinks(cmp.description, project, false)}` : '',
+    '',
+    visual,
+    assetLines.length > 0 ? `\n**Reference Assets**\n\n${assetLines.join('\n')}` : '',
+    '',
+    '| Control | Label | Rect | Schema Binding | Features / Reqs | Action / Slot |',
+    '| :--- | :--- | :--- | :--- | :--- | :--- |',
+    blockRows,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function buildUiUxMd(project: SlothSpecsProject, includeSvgLinks: boolean): string {
+  const shells =
+    project.shells.length > 0
+      ? project.shells.map((s) => buildShellDocBlock(s, project, includeSvgLinks)).join('\n\n')
+      : '_No shells defined yet._';
+  const cmps =
+    project.components.length > 0
+      ? project.components.map((c) => buildComponentDocBlock(c, project, includeSvgLinks)).join('\n\n')
+      : '_No components defined yet._';
+
+  return [
+    `# ${project.name} — UI / UX & Click-Through Wireframes`,
+    '',
+    '## Navigation Flowchart',
+    '```mermaid',
+    generateNavigationFlowchart(project),
+    '```',
+    '',
+    '## Shells',
+    shells,
+    '',
+    '## Components',
+    cmps,
+    '',
+  ].join('\n');
+}
+
+function buildFeatureMd(project: SlothSpecsProject, featId: string): string {
+  const feat = project.features.find((f) => f.id === featId)!;
+  const index = buildTraceabilityIndex(project);
+  const linkedCmps = new Set<string>();
+  const linkedShells = new Set<string>();
+  for (const e of index.incoming.get(feat.id) ?? []) {
+    if (e.fromKind === 'component') linkedCmps.add(e.fromId);
+    if (e.fromKind === 'shell') linkedShells.add(e.fromId);
+  }
+  for (const req of feat.requirements) {
+    for (const c of req.componentIds) linkedCmps.add(c);
+  }
+
+  const childFeatures = project.features.filter((f) => f.parentFeatureId === feat.id);
+  const parentFeat = feat.parentFeatureId
+    ? project.features.find((f) => f.id === feat.parentFeatureId)
+    : undefined;
+
+  const formatReqLine = (r: typeof feat.requirements[number]) => {
+    const tags = [
+      ...r.schemaIds.map((id) => `[\`${id}\`](../data-model.md#${id.toLowerCase()})`),
+      ...r.resourceRefs.map((id) => `[\`${id}\`](../resources.md#${id.split('.')[0].toLowerCase()})`),
+      ...r.roleIds.map((id) => `[\`${id}\`](../roles.md#${id.toLowerCase()})`),
+      ...r.componentIds.map((id) => `[\`${id}\`](../ui-ux.md#${id.toLowerCase()})`),
+    ];
+    return `- **${r.id}:** ${resolveMentionsToWikiLinks(r.text, project, true)}${tags.length > 0 ? ` — _(${tags.join(', ')})_` : ''}`;
+  };
+
+  let reqSection: string;
+  if (feat.requirements.length === 0) {
+    reqSection = '- _No requirements added yet._';
+  } else if (feat.requirements.some((r) => (r.tags ?? []).length > 0)) {
+    const groups = new Map<string, typeof feat.requirements>();
+    for (const r of feat.requirements) {
+      const key = r.tags && r.tags.length > 0 ? r.tags[0] : 'General';
+      const list = groups.get(key) ?? [];
+      list.push(r);
+      groups.set(key, list);
+    }
+    reqSection = Array.from(groups.entries())
+      .map(([group, list]) => `### ${group}\n${list.map(formatReqLine).join('\n')}`)
+      .join('\n\n');
+  } else {
+    reqSection = feat.requirements.map(formatReqLine).join('\n');
+  }
+
+  const acceptance =
+    feat.requirements.length > 0
+      ? feat.requirements.map((r) => `- [ ] \`${r.id}\` implemented and verified.`).join('\n')
+      : `- [ ] \`${feat.id}\` implemented and verified.`;
+
+  return [
+    `# ${feat.id}: ${feat.title}`,
+    '',
+    `- **Priority:** \`${feat.priority}\``,
+    parentFeat
+      ? `- **Parent Feature:** [\`${parentFeat.id}\` — ${parentFeat.title}](./${featureFilename(parentFeat.id, parentFeat.title)})`
+      : '',
+    childFeatures.length > 0
+      ? `- **Sub-Features:** ${childFeatures.map((c) => `[\`${c.id}\` — ${c.title}](./${featureFilename(c.id, c.title)})`).join(', ')}`
+      : '',
+    `- **Roles:** ${feat.roleIds.join(', ') || '—'}`,
+    `- **Schemas:** ${feat.schemaIds.join(', ') || '—'}`,
+    `- **Resources:** ${feat.resourceRefs.join(', ') || '—'}`,
+    `- **UI Components:** ${Array.from(linkedCmps).sort().join(', ') || '—'}`,
+    `- **Shells:** ${Array.from(linkedShells).sort().join(', ') || '—'}`,
+    '',
+    '## Overview',
+    resolveMentionsToWikiLinks(feat.description || '_No description._', project, true),
+    '',
+    '## Requirements',
+    reqSection,
+    '',
+    '## Acceptance Criteria',
+    acceptance,
+    '',
+  ]
+    .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+    .join('\n');
+}
+
+function buildDesignSystemMd(project: SlothSpecsProject, includeAssetLinks: boolean): string {
+  const ds = project.designSystem ?? { colors: [], tokens: [], rules: [], assets: [] };
+  const surfaceLight = ds.colors.find((c) => c.role === 'Surface')?.lightHex ?? '#ffffff';
+  const surfaceDark = ds.colors.find((c) => c.role === 'Surface')?.darkHex ?? '#111827';
+
+  const colorRows =
+    ds.colors.length > 0
+      ? ds.colors
+          .map((c) => {
+            const lRatio = computeContrastRatio(c.lightHex, surfaceLight);
+            const dRatio = c.darkHex ? computeContrastRatio(c.darkHex, surfaceDark) : null;
+            const contrastStr =
+              c.role === 'Surface'
+                ? '—'
+                : `${lRatio ?? '—'}:1 (${contrastGrade(lRatio).label})${c.darkHex ? ` / Dark ${dRatio ?? '—'}:1` : ''}`;
+            return `| \`${c.id}\` ${c.name} | ${c.role} | \`${c.lightHex}\` | \`${c.darkHex ?? '—'}\` | ${contrastStr} | ${resolveMentionsToWikiLinks(c.usage || '—', project, false)} |`;
+          })
+          .join('\n')
+      : '| — | — | — | — | — | — |';
+
+  const tokenRows =
+    ds.tokens.length > 0
+      ? ds.tokens
+          .map((t) => `| \`${t.name}\` | ${t.category} | \`${t.value}\` | ${resolveMentionsToWikiLinks(t.notes || '—', project, false)} |`)
+          .join('\n')
+      : '| — | — | — | — |';
+
+  const ruleLines =
+    ds.rules.length > 0
+      ? ds.rules
+          .map((r) => `- **${r.id} — ${r.title}** (${r.category ?? 'General'}): ${resolveMentionsToWikiLinks(r.text || '—', project, false)}`)
+          .join('\n')
+      : '_No design rules defined yet._';
+
+  const assetLines =
+    ds.assets.length > 0
+      ? ds.assets
+          .map((a) => {
+            const fn = assetExportFilename(a);
+            const size = formatByteSize(a.byteSize);
+            const dims = a.width && a.height ? `${a.width}×${a.height}` : '—';
+            const link = includeAssetLinks ? `![${a.title}](./assets/${fn})` : `\`docs/assets/${fn}\``;
+            return `- **${a.id} — ${a.title}** (\`${a.kind}\`, ${dims}, ${size})${a.notes ? `: ${resolveMentionsToWikiLinks(a.notes, project, false)}` : ''}\n  ${link}`;
+          })
+          .join('\n')
+      : '_No reference assets uploaded yet._';
+
+  return [
+    `# ${project.name} — Design System & Style Guide`,
+    '',
+    '## Color Palette',
+    '| Color | Role | Light Hex | Dark Hex | Contrast vs Surface | Usage |',
+    '| :--- | :--- | :--- | :--- | :--- | :--- |',
+    colorRows,
+    '',
+    '## Design Tokens',
+    '| Token | Category | Value | Notes |',
+    '| :--- | :--- | :--- | :--- |',
+    tokenRows,
+    '',
+    '## CSS Custom Properties',
+    '```css',
+    generateDesignSystemCss(ds),
+    '```',
+    '',
+    '## Design Rules',
+    ruleLines,
+    '',
+    '## Reference Assets',
+    assetLines,
+    '',
+  ].join('\n');
+}
+
+function buildTraceabilityMd(project: SlothSpecsProject): string {
+  const index = buildTraceabilityIndex(project);
+  const matrix = buildTraceabilityMatrix(project, index);
+  const errors = index.audit.filter((a) => a.severity === 'error');
+  const warnings = index.audit.filter((a) => a.severity === 'warning');
+
+  const matrixRows =
+    matrix.length > 0
+      ? matrix
+          .map(
+            (row) =>
+              `| \`${row.featureId}\` ${row.featureTitle} | \`${row.priority}\` | ${row.roleIds.join(', ') || '—'} | ${row.schemaIds.join(', ') || '—'} | ${row.resourceRefs.join(', ') || '—'} | ${[...row.componentIds, ...row.shellIds].join(', ') || '—'} | ${row.moduleIds.join(', ') || '—'} |`,
+          )
+          .join('\n')
+      : '| — | — | — | — | — | — | — |';
+
+  const auditRows =
+    index.audit.length > 0
+      ? index.audit
+          .map(
+            (a) =>
+              `| \`${a.severity.toUpperCase()}\` | ${AUDIT_RULE_LABELS[a.rule]} | \`${a.entityId}\` | ${a.message} |`,
+          )
+          .join('\n')
+      : '| `OK` | All checks passed | — | Zero traceability issues found. |';
+
+  return [
+    `# ${project.name} — Traceability Matrix & Health Audit`,
+    '',
+    `- **Total Entities:** ${index.totalEntities}`,
+    `- **Total Links:** ${index.totalLinks}`,
+    `- **Errors:** ${errors.length}`,
+    `- **Warnings:** ${warnings.length}`,
+    '',
+    '## Traceability Matrix',
+    '| Feature | Priority | Roles | Schemas | Resources | UI (Components / Shells) | Modules |',
+    '| :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
+    matrixRows,
+    '',
+    '## Automated Health Audit',
+    '| Severity | Rule | Entity | Message |',
+    '| :--- | :--- | :--- | :--- |',
+    auditRows,
+    '',
+  ].join('\n');
+}
+
+export function generateWikiFiles(project: SlothSpecsProject): ExportFile[] {
+  const files: ExportFile[] = [
+    { path: 'AGENTS.md', content: buildAgentsMd(project), kind: 'markdown' },
+    { path: 'docs/architecture.md', content: buildArchitectureMd(project), kind: 'markdown' },
+    { path: 'docs/data-model.md', content: buildDataModelMd(project), kind: 'markdown' },
+    { path: 'docs/resources.md', content: buildResourcesMd(project), kind: 'markdown' },
+    { path: 'docs/roles.md', content: buildRolesMd(project), kind: 'markdown' },
+    { path: 'docs/modules.md', content: buildModulesMd(project), kind: 'markdown' },
+    { path: 'docs/ui-ux.md', content: buildUiUxMd(project, true), kind: 'markdown' },
+    { path: 'docs/design-system.md', content: buildDesignSystemMd(project, true), kind: 'markdown' },
+  ];
+
+  for (const feat of project.features) {
+    files.push({
+      path: `docs/features/${featureFilename(feat.id, feat.title)}`,
+      content: buildFeatureMd(project, feat.id),
+      kind: 'markdown',
+    });
+  }
+
+  for (const shl of project.shells) {
+    files.push({
+      path: `docs/wireframes/${wireframeFilename(shl.id, shl.title)}`,
+      content: renderShellToSvg(shl, project.components),
+      kind: 'svg',
+    });
+  }
+
+  for (const cmp of project.components) {
+    files.push({
+      path: `docs/wireframes/${wireframeFilename(cmp.id, cmp.title)}`,
+      content: renderComponentToSvg(cmp),
+      kind: 'svg',
+    });
+  }
+
+  // Deterministic Graph SVGs
+  const modBuilt = buildSystemGraph(project, { visibleKinds: ['module'] });
+  const modLayout = computeGraphLayout(modBuilt.nodes, modBuilt.edges, { mode: 'module' });
+  files.push({
+    path: 'docs/wireframes/architecture-modules.svg',
+    content: renderGraphToSvg(modLayout, { title: `${project.name} — Module Architecture` }),
+    kind: 'svg',
+  });
+
+  const erBuilt = buildSystemGraph(project, { visibleKinds: ['schema'] });
+  const erLayout = computeGraphLayout(erBuilt.nodes, erBuilt.edges, { mode: 'schema' });
+  files.push({
+    path: 'docs/wireframes/data-model-er.svg',
+    content: renderGraphToSvg(erLayout, { title: `${project.name} — Schema Reference Graph` }),
+    kind: 'svg',
+  });
+
+  const sysBuilt = buildSystemGraph(project, { visibleKinds: DEFAULT_SYSTEM_GRAPH_KINDS });
+  const sysLayout = computeGraphLayout(sysBuilt.nodes, sysBuilt.edges, { mode: 'system' });
+  files.push({
+    path: 'docs/wireframes/system-overview.svg',
+    content: renderGraphToSvg(sysLayout, { title: `${project.name} — System Overview Graph` }),
+    kind: 'svg',
+  });
+
+  // Design system reference assets
+  for (const asset of project.designSystem?.assets ?? []) {
+    const fname = assetExportFilename(asset);
+    if (asset.mimeType === 'image/svg+xml' || fname.endsWith('.svg')) {
+      const svgText = new TextDecoder().decode(dataUrlToBytes(asset.dataUrl));
+      files.push({
+        path: `docs/assets/${fname}`,
+        content: svgText,
+        kind: 'svg',
+      });
+    } else {
+      files.push({
+        path: `docs/assets/${fname}`,
+        content: `[Binary image asset: ${asset.title} (${formatByteSize(asset.byteSize)})]`,
+        kind: 'binary',
+        dataUrl: asset.dataUrl,
+      });
+    }
+  }
+
+  files.push({
+    path: 'docs/traceability.md',
+    content: buildTraceabilityMd(project),
+    kind: 'markdown',
+  });
+
+  return files;
+}
+
+export function generateSingleFileMarkdown(project: SlothSpecsProject): string {
+  const parts: string[] = [
+    `# ${project.name} — Combined System Specification`,
+    '',
+    `> Generated by \`sloth-specs\` (schemaVersion: ${project.schemaVersion}) on ${project.updatedAt}.`,
+    '',
+    '## Table of Contents',
+    '- [Architecture](#architecture)',
+    '- [Data Model](#data-model)',
+    '- [Resources & Interfaces](#resources--interfaces)',
+    '- [Roles & Personas](#roles--personas)',
+    '- [Features & Requirements](#features--requirements)',
+    '- [UI / UX & Wireframes](#ui--ux--wireframes)',
+    '- [Design System & Style Guide](#design-system--style-guide)',
+    '- [Deployable Modules](#deployable-modules)',
+    '- [Traceability Matrix & Health Audit](#traceability-matrix--health-audit)',
+    '',
+    '---',
+    '',
+    buildArchitectureMd(project).replace(/^# .+\n/, '## Architecture\n'),
+    '---',
+    '',
+    buildDataModelMd(project).replace(/^# .+\n/, '## Data Model\n'),
+    '---',
+    '',
+    buildResourcesMd(project).replace(/^# .+\n/, '## Resources & Interfaces\n'),
+    '---',
+    '',
+    buildRolesMd(project).replace(/^# .+\n/, '## Roles & Personas\n'),
+    '---',
+    '',
+    '## Features & Requirements',
+    '',
+    project.features.length > 0
+      ? project.features
+          .map((f) => buildFeatureMd(project, f.id).replace(/^# /, '### '))
+          .join('\n\n')
+      : '_No features defined yet._',
+    '',
+    '---',
+    '',
+    buildUiUxMd(project, false).replace(/^# .+\n/, '## UI / UX & Wireframes\n'),
+    '---',
+    '',
+    buildDesignSystemMd(project, false).replace(/^# .+\n/, '## Design System & Style Guide\n'),
+    '---',
+    '',
+    buildModulesMd(project).replace(/^# .+\n/, '## Deployable Modules\n'),
+    '---',
+    '',
+    buildTraceabilityMd(project).replace(/^# .+\n/, '## Traceability Matrix & Health Audit\n'),
+  ];
+  return parts.join('\n');
+}
+
+function populateZip(zip: JSZip, project: SlothSpecsProject): void {
+  for (const file of generateWikiFiles(project)) {
+    if (file.kind === 'binary' && file.dataUrl) {
+      zip.file(file.path, dataUrlToBytes(file.dataUrl));
+    } else {
+      zip.file(file.path, file.content);
+    }
+  }
+}
+
+export async function buildWikiZipUint8Array(project: SlothSpecsProject): Promise<Uint8Array> {
+  const zip = new JSZip();
+  populateZip(zip, project);
+  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+}
+
+export async function buildWikiZipBlob(project: SlothSpecsProject): Promise<Blob> {
+  const zip = new JSZip();
+  populateZip(zip, project);
+  return zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+}

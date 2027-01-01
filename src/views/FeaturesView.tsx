@@ -1,0 +1,961 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowDown, ArrowUp, Plus, Tag, Trash2, X } from 'lucide-react';
+import { useProjectStore } from '../store/ProjectStoreContext';
+import type { FeatureDef } from '../model/types';
+import { nextId, nextReqId } from '../model/ids';
+import { EntityBadge } from '../components/common/EntityBadge';
+import { MentionText, MentionTextarea } from '../components/common/MentionInput';
+import { MultiLinkPicker, type LinkOption } from '../components/common/MultiLinkPicker';
+import { BacklinksPanel } from '../components/common/BacklinksPanel';
+import { SafeDeleteModal } from '../components/common/SafeDeleteModal';
+import { Select } from '../components/common/Select';
+
+const PRIORITY_META: Record<FeatureDef['priority'], { label: string; style: string }> = {
+  must: {
+    label: 'Must',
+    style: 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-500/40',
+  },
+  should: {
+    label: 'Should',
+    style: 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/40',
+  },
+  nice: {
+    label: 'Nice',
+    style: 'bg-slate-500/15 text-slate-600 dark:text-slate-300 border-slate-500/40',
+  },
+};
+
+export const FeaturesView: React.FC = () => {
+  const { project, updateProject, selectedIds, setSelectedId } = useProjectStore();
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [tagFilter, setTagFilter] = useState<string>('__ALL__');
+  const [groupByTag, setGroupByTag] = useState(false);
+  const [newTagInput, setNewTagInput] = useState('');
+
+  const selected = useMemo(
+    () => project.features.find((f) => f.id === selectedIds.featureId) ?? project.features[0] ?? null,
+    [project.features, selectedIds.featureId],
+  );
+
+  const selectedReq = useMemo(() => {
+    if (!selected || !selectedIds.highlightReqId) return null;
+    return selected.requirements.find((r) => r.id === selectedIds.highlightReqId) ?? null;
+  }, [selected, selectedIds.highlightReqId]);
+
+  const childFeatures = useMemo(
+    () => (selected ? project.features.filter((f) => f.parentFeatureId === selected.id) : []),
+    [project.features, selected],
+  );
+
+  // Organize left-rail feature list: top-level roots with optional 1-level nested children
+  const orderedFeatureTree = useMemo(() => {
+    const featIds = new Set(project.features.map((f) => f.id));
+    const roots = project.features.filter((f) => !f.parentFeatureId || !featIds.has(f.parentFeatureId));
+    const entries: Array<{ feat: FeatureDef; isChild: boolean }> = [];
+    for (const root of roots) {
+      entries.push({ feat: root, isChild: false });
+      for (const child of project.features.filter((f) => f.parentFeatureId === root.id)) {
+        entries.push({ feat: child, isChild: true });
+      }
+    }
+    return entries;
+  }, [project.features]);
+
+  const availableParents = useMemo(() => {
+    if (!selected) return [];
+    // Strictly 1-level max: only top-level features (no parent) excluding self
+    return project.features.filter((f) => f.id !== selected.id && !f.parentFeatureId);
+  }, [project.features, selected]);
+
+  const roleOptions: LinkOption[] = useMemo(
+    () => project.roles.map((r) => ({ id: r.id, label: r.title })),
+    [project.roles],
+  );
+  const schemaOptions: LinkOption[] = useMemo(
+    () => project.schemas.map((s) => ({ id: s.id, label: s.title })),
+    [project.schemas],
+  );
+  const componentOptions: LinkOption[] = useMemo(
+    () => project.components.map((c) => ({ id: c.id, label: c.title })),
+    [project.components],
+  );
+  const resourceRefOptions: LinkOption[] = useMemo(() => {
+    const out: LinkOption[] = [];
+    for (const r of project.resources) {
+      out.push({ id: r.id, label: r.title });
+      for (const fn of r.functions) {
+        out.push({ id: `${r.id}.${fn.name}`, label: `${r.title} · ${fn.name}()` });
+      }
+    }
+    return out;
+  }, [project.resources]);
+
+  const allTagsInFeature = useMemo(() => {
+    if (!selected) return [];
+    const set = new Set<string>();
+    for (const r of selected.requirements) {
+      for (const t of r.tags ?? []) {
+        if (t.trim()) set.add(t.trim());
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [selected]);
+
+  const hasUntagged = useMemo(
+    () => Boolean(selected?.requirements.some((r) => (r.tags ?? []).length === 0)),
+    [selected],
+  );
+
+  const visibleRequirements = useMemo(() => {
+    if (!selected) return [];
+    if (tagFilter === '__ALL__') return selected.requirements;
+    if (tagFilter === '__UNTAGGED__') {
+      return selected.requirements.filter((r) => (r.tags ?? []).length === 0);
+    }
+    return selected.requirements.filter((r) => (r.tags ?? []).includes(tagFilter));
+  }, [selected, tagFilter]);
+
+  const groupedRequirements = useMemo(() => {
+    if (!groupByTag) return null;
+    const map = new Map<string, FeatureDef['requirements']>();
+    for (const req of visibleRequirements) {
+      const tags = req.tags ?? [];
+      if (tags.length === 0) {
+        const list = map.get('Untagged') ?? [];
+        list.push(req);
+        map.set('Untagged', list);
+      } else {
+        const key = tags[0];
+        const list = map.get(key) ?? [];
+        list.push(req);
+        map.set(key, list);
+      }
+    }
+    return Array.from(map.entries()).sort(([a], [b]) => {
+      if (a === 'Untagged') return 1;
+      if (b === 'Untagged') return -1;
+      return a.localeCompare(b);
+    });
+  }, [groupByTag, visibleRequirements]);
+
+  const addFeature = (parentFeatureId?: string) => {
+    updateProject((prev) => {
+      const { id, counters } = nextId(prev.counters, 'FEAT');
+      setSelectedId('featureId', id);
+      setSelectedId('highlightReqId', null);
+      setTagFilter('__ALL__');
+      return {
+        ...prev,
+        counters,
+        features: [
+          ...prev.features,
+          {
+            id,
+            title: parentFeatureId ? 'New Sub-Feature' : 'New Feature',
+            description: '',
+            priority: 'should',
+            parentFeatureId,
+            roleIds: [],
+            schemaIds: [],
+            resourceRefs: [],
+            requirements: [],
+          },
+        ],
+      };
+    });
+  };
+
+  const addRequirement = () => {
+    if (!selected) return;
+    updateProject((prev) => {
+      const { id, counters } = nextReqId(prev.counters, selected.id);
+      setSelectedId('highlightReqId', id);
+      const initialTags =
+        tagFilter !== '__ALL__' && tagFilter !== '__UNTAGGED__' ? [tagFilter] : [];
+      return {
+        ...prev,
+        counters,
+        features: prev.features.map((f) =>
+          f.id === selected.id
+            ? {
+                ...f,
+                requirements: [
+                  ...f.requirements,
+                  {
+                    id,
+                    text: '',
+                    tags: initialTags,
+                    schemaIds: [],
+                    resourceRefs: [],
+                    roleIds: [],
+                    componentIds: [],
+                  },
+                ],
+              }
+            : f,
+        ),
+      };
+    });
+  };
+
+  const deleteRequirement = (reqId: string) => {
+    if (!selected) return;
+    updateProject((prev) => ({
+      ...prev,
+      features: prev.features.map((f) =>
+        f.id === selected.id
+          ? { ...f, requirements: f.requirements.filter((r) => r.id !== reqId) }
+          : f,
+      ),
+    }));
+    if (selectedIds.highlightReqId === reqId) {
+      setSelectedId('highlightReqId', null);
+    }
+  };
+
+  const moveReq = (reqId: string, dir: -1 | 1) => {
+    if (!selected) return;
+    updateProject((prev) => ({
+      ...prev,
+      features: prev.features.map((f) => {
+        if (f.id !== selected.id) return f;
+        const idx = f.requirements.findIndex((r) => r.id === reqId);
+        const target = idx + dir;
+        if (idx < 0 || target < 0 || target >= f.requirements.length) return f;
+        const nextReqs = [...f.requirements];
+        const [item] = nextReqs.splice(idx, 1);
+        nextReqs.splice(target, 0, item);
+        return { ...f, requirements: nextReqs };
+      }),
+    }));
+  };
+
+  const updateReqTags = (reqId: string, nextTags: string[]) => {
+    if (!selected) return;
+    const dedup = Array.from(new Set(nextTags.map((t) => t.trim()).filter(Boolean)));
+    updateProject((prev) => ({
+      ...prev,
+      features: prev.features.map((f) =>
+        f.id === selected.id
+          ? {
+              ...f,
+              requirements: f.requirements.map((r) =>
+                r.id === reqId ? { ...r, tags: dedup } : r,
+              ),
+            }
+          : f,
+      ),
+    }));
+  };
+
+  const handleAddTag = () => {
+    if (!selectedReq) return;
+    const clean = newTagInput.trim();
+    if (!clean) return;
+    updateReqTags(selectedReq.id, [...(selectedReq.tags ?? []), clean]);
+    setNewTagInput('');
+  };
+
+  const confirmDelete = () => {
+    if (!pendingDeleteId) return;
+    updateProject((prev) => ({
+      ...prev,
+      features: prev.features
+        .filter((f) => f.id !== pendingDeleteId)
+        .map((f) =>
+          f.parentFeatureId === pendingDeleteId ? { ...f, parentFeatureId: undefined } : f,
+        ),
+    }));
+    if (selected?.id === pendingDeleteId) {
+      setSelectedId('featureId', null);
+      setSelectedId('highlightReqId', null);
+    }
+    setPendingDeleteId(null);
+  };
+
+  const formatReqSummary = (req: FeatureDef['requirements'][number]) => {
+    const parts: string[] = [];
+    if (req.schemaIds.length) parts.push(`${req.schemaIds.length} schema${req.schemaIds.length === 1 ? '' : 's'}`);
+    if (req.resourceRefs.length) parts.push(`${req.resourceRefs.length} resource${req.resourceRefs.length === 1 ? '' : 's'}`);
+    if (req.roleIds.length) parts.push(`${req.roleIds.length} role${req.roleIds.length === 1 ? '' : 's'}`);
+    if (req.componentIds.length) parts.push(`${req.componentIds.length} UI`);
+    return parts;
+  };
+
+  const renderRequirementRow = (req: FeatureDef['requirements'][number]) => {
+    if (!selected) return null;
+    const fullIdx = selected.requirements.findIndex((r) => r.id === req.id);
+    const isSelected = selectedReq?.id === req.id;
+    const summaryParts = formatReqSummary(req);
+    const unlinked = req.componentIds.length === 0 && req.resourceRefs.length === 0;
+    const tags = req.tags ?? [];
+
+    return (
+      <div
+        key={req.id}
+        role="button"
+        tabIndex={0}
+        data-req-row={req.id}
+        onClick={() => setSelectedId('highlightReqId', req.id)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setSelectedId('highlightReqId', req.id);
+          }
+        }}
+        className={`rounded-lg border p-3 text-left transition-colors cursor-pointer min-w-0 space-y-2 ${
+          isSelected
+            ? 'border-emerald-400 bg-emerald-500/10 ring-1 ring-emerald-400/50'
+            : 'qs-border-subtle qs-surface-2/40 hover:border-cyan-500/40'
+        }`}
+      >
+        <div className="text-sm leading-snug min-w-0">
+          {req.text.trim() ? (
+            <MentionText text={req.text} />
+          ) : (
+            <span className="italic qs-muted">Untitled requirement — click to edit</span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <EntityBadge id={req.id} idOnly />
+            {tags.map((tag) => (
+              <span
+                key={tag}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-500/15 border qs-border-subtle text-[10px] font-medium"
+              >
+                <Tag className="w-2.5 h-2.5 opacity-60" />
+                {tag}
+              </span>
+            ))}
+            {summaryParts.length > 0 ? (
+              <span className="text-[11px] qs-muted">{summaryParts.join(' · ')}</span>
+            ) : null}
+            {unlinked && (
+              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                Needs UI or Resource
+              </span>
+            )}
+          </div>
+
+          <div
+            className="flex items-center gap-1 shrink-0"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              disabled={fullIdx <= 0}
+              onClick={() => moveReq(req.id, -1)}
+              className="qs-btn !p-1"
+              aria-label="Move requirement up"
+            >
+              <ArrowUp className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={fullIdx < 0 || fullIdx >= selected.requirements.length - 1}
+              onClick={() => moveReq(req.id, 1)}
+              className="qs-btn !p-1"
+              aria-label="Move requirement down"
+            >
+              <ArrowDown className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => deleteRequirement(req.id)}
+              className="qs-btn qs-btn-danger !p-1"
+              aria-label={`Delete ${req.id}`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="h-full flex flex-col md:flex-row min-h-0">
+      {/* Left pane: Feature list with optional 1-level nesting */}
+      <div className="w-full md:w-64 shrink-0 border-b md:border-b-0 md:border-r qs-border-subtle qs-panel flex flex-col max-h-56 md:max-h-none">
+        <div className="p-3 border-b qs-border-subtle flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold">Features ({project.features.length})</h2>
+          <button type="button" onClick={() => addFeature()} className="qs-btn qs-btn-primary !py-1 !px-2 !text-xs">
+            <Plus className="w-3.5 h-3.5" />
+            Add
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          {project.features.length === 0 ? (
+            <div className="text-xs qs-muted p-3 text-center">No features defined yet.</div>
+          ) : (
+            orderedFeatureTree.map(({ feat, isChild }) => {
+              const active = selected?.id === feat.id;
+              const pMeta = PRIORITY_META[feat.priority];
+              return (
+                <button
+                  key={feat.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedId('featureId', feat.id);
+                    setSelectedId('highlightReqId', null);
+                    setTagFilter('__ALL__');
+                  }}
+                  className={`w-full text-left rounded-lg px-2.5 py-2 border transition-colors cursor-pointer min-w-0 ${
+                    isChild ? 'pl-5' : ''
+                  } ${
+                    active ? 'bg-emerald-500/15 border-emerald-500/40' : 'border-transparent hover:bg-slate-500/10'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <span className="text-xs font-semibold truncate flex items-center gap-1 min-w-0">
+                      {isChild && <span className="qs-muted font-mono shrink-0">↳</span>}
+                      <span className="truncate">{feat.title}</span>
+                    </span>
+                    <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded border shrink-0 ${pMeta.style}`}>
+                      {pMeta.label}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 mt-1 text-[10px] qs-muted">
+                    <span className="font-mono">{feat.id}</span>
+                    <span>
+                      {feat.requirements.length} req{feat.requirements.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* Center pane: Feature details + clean selectable Requirements list */}
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6 min-w-0">
+        {!selected ? (
+          <div className="py-16 text-center text-sm qs-muted">
+            Select or create a Feature to author bulleted traceable requirements.
+          </div>
+        ) : (
+          <div className="max-w-3xl space-y-5 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
+                <input
+                  type="text"
+                  aria-label="Feature title"
+                  value={selected.title}
+                  onChange={(e) =>
+                    updateProject(
+                      (prev) => ({
+                        ...prev,
+                        features: prev.features.map((f) =>
+                          f.id === selected.id ? { ...f, title: e.target.value } : f,
+                        ),
+                      }),
+                      { coalesceKey: `feat-title:${selected.id}` },
+                    )
+                  }
+                  className="qs-input text-base font-semibold flex-1 min-w-[180px] max-w-md"
+                />
+                <EntityBadge id={selected.id} idOnly size="sm" />
+                <Select
+                  ariaLabel="Feature priority"
+                  size="xs"
+                  value={selected.priority}
+                  onChange={(val) =>
+                    updateProject((prev) => ({
+                      ...prev,
+                      features: prev.features.map((f) =>
+                        f.id === selected.id
+                          ? { ...f, priority: val as FeatureDef['priority'] }
+                          : f,
+                      ),
+                    }))
+                  }
+                  options={[
+                    { value: 'must', label: 'Must have' },
+                    { value: 'should', label: 'Should have' },
+                    { value: 'nice', label: 'Nice to have' },
+                  ]}
+                  className="!w-auto min-w-[126px] min-h-[36px]"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingDeleteId(selected.id)}
+                className="qs-btn qs-btn-danger shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete
+              </button>
+            </div>
+
+            {/* Optional 1-level Parent Feature picker */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="qs-muted font-medium">Parent Feature:</span>
+              <Select
+                ariaLabel="Parent feature"
+                size="xs"
+                disabled={childFeatures.length > 0}
+                value={selected.parentFeatureId ?? ''}
+                placeholder="Top-level feature"
+                onChange={(val) =>
+                  updateProject((prev) => ({
+                    ...prev,
+                    features: prev.features.map((f) =>
+                      f.id === selected.id
+                        ? { ...f, parentFeatureId: val || undefined }
+                        : f,
+                    ),
+                  }))
+                }
+                options={[
+                  { value: '', label: 'Top-level feature (none)' },
+                  ...availableParents.map((p) => ({
+                    value: p.id,
+                    label: `${p.title} (${p.id})`,
+                  })),
+                ]}
+                className="!w-auto min-w-[210px]"
+              />
+              {childFeatures.length > 0 && (
+                <span className="text-[11px] qs-muted italic">
+                  Has {childFeatures.length} sub-feature{childFeatures.length === 1 ? '' : 's'} (max 1 nesting level)
+                </span>
+              )}
+              {!selected.parentFeatureId && (
+                <button
+                  type="button"
+                  onClick={() => addFeature(selected.id)}
+                  className="qs-btn !py-1 !px-2 !text-[11px]"
+                >
+                  <Plus className="w-3 h-3" />
+                  Add Sub-Feature
+                </button>
+              )}
+            </div>
+
+            {childFeatures.length > 0 && (
+              <div className="rounded-lg border qs-border-subtle qs-surface-2/40 p-2.5 flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted mr-1">
+                  Sub-Features:
+                </span>
+                {childFeatures.map((child) => (
+                  <EntityBadge
+                    key={child.id}
+                    id={child.id}
+                    onClick={() => {
+                      setSelectedId('featureId', child.id);
+                      setSelectedId('highlightReqId', null);
+                      setTagFilter('__ALL__');
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-1 min-w-0">
+              <span className="text-xs font-semibold uppercase tracking-wider qs-muted">
+                Description
+              </span>
+              <MentionTextarea
+                rows={2}
+                placeholder="Summarize what this feature does. Type @ to mention schemas, roles, or resources..."
+                value={selected.description}
+                onChange={(val) =>
+                  updateProject(
+                    (prev) => ({
+                      ...prev,
+                      features: prev.features.map((f) =>
+                        f.id === selected.id ? { ...f, description: val } : f,
+                      ),
+                    }),
+                    { coalesceKey: `feat-desc:${selected.id}` },
+                  )
+                }
+              />
+            </div>
+
+            <section className="qs-panel rounded-xl p-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <MultiLinkPicker
+                label="Roles"
+                selectedIds={selected.roleIds}
+                options={roleOptions}
+                onChange={(ids) =>
+                  updateProject((prev) => ({
+                    ...prev,
+                    features: prev.features.map((f) =>
+                      f.id === selected.id ? { ...f, roleIds: ids } : f,
+                    ),
+                  }))
+                }
+                placeholder="Add role"
+              />
+              <MultiLinkPicker
+                label="Schemas"
+                selectedIds={selected.schemaIds}
+                options={schemaOptions}
+                onChange={(ids) =>
+                  updateProject((prev) => ({
+                    ...prev,
+                    features: prev.features.map((f) =>
+                      f.id === selected.id ? { ...f, schemaIds: ids } : f,
+                    ),
+                  }))
+                }
+                placeholder="Add schema"
+              />
+              <MultiLinkPicker
+                label="Resources"
+                selectedIds={selected.resourceRefs}
+                options={resourceRefOptions}
+                onChange={(ids) =>
+                  updateProject((prev) => ({
+                    ...prev,
+                    features: prev.features.map((f) =>
+                      f.id === selected.id ? { ...f, resourceRefs: ids } : f,
+                    ),
+                  }))
+                }
+                placeholder="Add resource"
+              />
+            </section>
+
+            {/* Clean selectable Requirements list with tag filtering & grouping */}
+            <section className="qs-panel rounded-xl p-4 space-y-3 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider qs-muted">
+                    Requirements ({selected.requirements.length})
+                  </h3>
+                  <p className="text-[11px] qs-muted">
+                    Select a requirement to edit details, tags &amp; links in the side panel.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {allTagsInFeature.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setGroupByTag((v) => !v)}
+                      className={`qs-btn !py-1 !px-2 !text-xs ${
+                        groupByTag ? 'border-cyan-500 text-cyan-600 dark:text-cyan-300' : ''
+                      }`}
+                    >
+                      <Tag className="w-3.5 h-3.5" />
+                      Group by Tag
+                    </button>
+                  )}
+                  <button type="button" onClick={addRequirement} className="qs-btn qs-btn-primary !py-1 !text-xs">
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Requirement
+                  </button>
+                </div>
+              </div>
+
+              {allTagsInFeature.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setTagFilter('__ALL__')}
+                    className={`px-2 py-0.5 rounded-full text-[11px] border cursor-pointer ${
+                      tagFilter === '__ALL__'
+                        ? 'bg-cyan-500/20 border-cyan-400 font-semibold'
+                        : 'qs-border qs-muted hover:opacity-90'
+                    }`}
+                  >
+                    All ({selected.requirements.length})
+                  </button>
+                  {allTagsInFeature.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => setTagFilter(tag)}
+                      className={`px-2 py-0.5 rounded-full text-[11px] border cursor-pointer ${
+                        tagFilter === tag
+                          ? 'bg-cyan-500/20 border-cyan-400 font-semibold'
+                          : 'qs-border qs-muted hover:opacity-90'
+                      }`}
+                    >
+                      {tag}
+                    </button>
+                  ))}
+                  {hasUntagged && (
+                    <button
+                      type="button"
+                      onClick={() => setTagFilter('__UNTAGGED__')}
+                      className={`px-2 py-0.5 rounded-full text-[11px] border cursor-pointer ${
+                        tagFilter === '__UNTAGGED__'
+                          ? 'bg-cyan-500/20 border-cyan-400 font-semibold'
+                          : 'qs-border qs-muted hover:opacity-90'
+                      }`}
+                    >
+                      Untagged
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {visibleRequirements.length === 0 ? (
+                <p className="text-xs qs-muted italic">
+                  {selected.requirements.length === 0
+                    ? 'No requirements yet. Add a requirement to begin.'
+                    : 'No requirements match the selected tag filter.'}
+                </p>
+              ) : groupedRequirements ? (
+                <div className="space-y-4">
+                  {groupedRequirements.map(([groupName, list]) => (
+                    <div key={groupName} className="space-y-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider qs-muted flex items-center gap-1.5">
+                        <Tag className="w-3 h-3" />
+                        <span>{groupName}</span>
+                        <span className="font-mono opacity-75">({list.length})</span>
+                      </div>
+                      <div className="space-y-2">{list.map(renderRequirementRow)}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-2">{visibleRequirements.map(renderRequirementRow)}</div>
+              )}
+            </section>
+
+            <BacklinksPanel entityId={selected.id} />
+          </div>
+        )}
+      </div>
+
+      {/* Right pane: Requirement Details inspector (shown only when a requirement is selected) */}
+      {selected && selectedReq && (
+        <aside
+          data-testid="requirement-inspector"
+          aria-label="Requirement Details"
+          className="w-full xl:w-96 shrink-0 border-t xl:border-t-0 xl:border-l qs-border-subtle qs-panel p-4 sm:p-5 overflow-y-auto space-y-5 min-w-0"
+        >
+          <div className="flex items-center justify-between gap-2 pb-2 border-b qs-border-subtle">
+            <div className="flex items-center gap-2 min-w-0">
+              <h3 className="text-sm font-semibold truncate">Requirement Details</h3>
+              <EntityBadge id={selectedReq.id} idOnly />
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => deleteRequirement(selectedReq.id)}
+                className="qs-btn qs-btn-danger !p-1.5"
+                aria-label={`Delete ${selectedReq.id}`}
+                title={`Delete ${selectedReq.id}`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedId('highlightReqId', null)}
+                className="qs-btn !p-1.5"
+                aria-label="Close requirement details"
+                title="Close requirement details"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 min-w-0">
+            <label
+              htmlFor="req-detail-text"
+              className="text-[11px] font-semibold uppercase tracking-wider qs-muted block"
+            >
+              Requirement Text
+            </label>
+            <MentionTextarea
+              id="req-detail-text"
+              ariaLabel="Requirement text"
+              rows={4}
+              value={selectedReq.text}
+              placeholder="Describe what must happen. Type @ to mention items..."
+              onChange={(val) =>
+                updateProject(
+                  (prev) => ({
+                    ...prev,
+                    features: prev.features.map((f) =>
+                      f.id === selected.id
+                        ? {
+                            ...f,
+                            requirements: f.requirements.map((r) =>
+                              r.id === selectedReq.id ? { ...r, text: val } : r,
+                            ),
+                          }
+                        : f,
+                    ),
+                  }),
+                  { coalesceKey: `req-text:${selectedReq.id}` },
+                )
+              }
+            />
+          </div>
+
+          {/* Requirement tags / virtual groups */}
+          <div className="space-y-2 min-w-0">
+            <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted block">
+              Tags / Virtual Groups
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {(selectedReq.tags ?? []).map((tag) => (
+                <span
+                  key={tag}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/35 text-xs"
+                >
+                  <Tag className="w-3 h-3 text-cyan-400" />
+                  <span>{tag}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove tag ${tag}`}
+                    onClick={() =>
+                      updateReqTags(
+                        selectedReq.id,
+                        (selectedReq.tags ?? []).filter((t) => t !== tag),
+                      )
+                    }
+                    className="hover:text-rose-400 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                aria-label="Add requirement tag"
+                value={newTagInput}
+                onChange={(e) => setNewTagInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleAddTag();
+                }}
+                placeholder="e.g. Offline, Toolbar..."
+                className="qs-input !py-1 !text-xs flex-1 min-w-0"
+              />
+              <button type="button" onClick={handleAddTag} className="qs-btn !py-1 !px-2 !text-xs shrink-0">
+                Add
+              </button>
+            </div>
+            {allTagsInFeature.some((t) => !(selectedReq.tags ?? []).includes(t)) && (
+              <div className="flex flex-wrap gap-1">
+                {allTagsInFeature
+                  .filter((t) => !(selectedReq.tags ?? []).includes(t))
+                  .map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => updateReqTags(selectedReq.id, [...(selectedReq.tags ?? []), tag])}
+                      className="px-1.5 py-0.5 rounded border border-dashed qs-border text-[10px] qs-muted hover:border-cyan-400 hover:text-cyan-400 cursor-pointer"
+                    >
+                      + {tag}
+                    </button>
+                  ))}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-4 min-w-0">
+            <MultiLinkPicker
+              label="Schemas"
+              selectedIds={selectedReq.schemaIds}
+              options={schemaOptions}
+              popoverAlign="right"
+              placeholder="Add schema"
+              onChange={(ids) =>
+                updateProject((prev) => ({
+                  ...prev,
+                  features: prev.features.map((f) =>
+                    f.id === selected.id
+                      ? {
+                          ...f,
+                          requirements: f.requirements.map((r) =>
+                            r.id === selectedReq.id ? { ...r, schemaIds: ids } : r,
+                          ),
+                        }
+                      : f,
+                  ),
+                }))
+              }
+            />
+            <MultiLinkPicker
+              label="Resources & Actions"
+              selectedIds={selectedReq.resourceRefs}
+              options={resourceRefOptions}
+              popoverAlign="right"
+              placeholder="Add resource"
+              onChange={(ids) =>
+                updateProject((prev) => ({
+                  ...prev,
+                  features: prev.features.map((f) =>
+                    f.id === selected.id
+                      ? {
+                          ...f,
+                          requirements: f.requirements.map((r) =>
+                            r.id === selectedReq.id ? { ...r, resourceRefs: ids } : r,
+                          ),
+                        }
+                      : f,
+                  ),
+                }))
+              }
+            />
+            <MultiLinkPicker
+              label="Roles"
+              selectedIds={selectedReq.roleIds}
+              options={roleOptions}
+              popoverAlign="right"
+              placeholder="Add role"
+              onChange={(ids) =>
+                updateProject((prev) => ({
+                  ...prev,
+                  features: prev.features.map((f) =>
+                    f.id === selected.id
+                      ? {
+                          ...f,
+                          requirements: f.requirements.map((r) =>
+                            r.id === selectedReq.id ? { ...r, roleIds: ids } : r,
+                          ),
+                        }
+                      : f,
+                  ),
+                }))
+              }
+            />
+            <MultiLinkPicker
+              label="UI Components"
+              selectedIds={selectedReq.componentIds}
+              options={componentOptions}
+              popoverAlign="right"
+              placeholder="Add component"
+              onChange={(ids) =>
+                updateProject((prev) => ({
+                  ...prev,
+                  features: prev.features.map((f) =>
+                    f.id === selected.id
+                      ? {
+                          ...f,
+                          requirements: f.requirements.map((r) =>
+                            r.id === selectedReq.id ? { ...r, componentIds: ids } : r,
+                          ),
+                        }
+                      : f,
+                  ),
+                }))
+              }
+            />
+          </div>
+
+          <BacklinksPanel entityId={selectedReq.id} />
+        </aside>
+      )}
+
+      <SafeDeleteModal
+        entityId={pendingDeleteId}
+        entityTitle={project.features.find((f) => f.id === pendingDeleteId)?.title}
+        onCancel={() => setPendingDeleteId(null)}
+        onConfirm={confirmDelete}
+      />
+    </div>
+  );
+};

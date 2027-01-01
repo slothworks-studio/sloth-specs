@@ -1,0 +1,51 @@
+{
+  "name": "sloth-specs",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Offline local-first system architecture, traceable requirements, design system, and wireframe studio",
+  "license": "MIT",
+  "homepage": "https://specs.slothworks.studio",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/slothworks-studio/sloth-specs.git"
+  },
+  "bugs": {
+    "url": "https://github.com/slothworks-studio/sloth-specs/issues"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/ss.mjs dev",
+    "preview": "node scripts/ss.mjs preview",
+    "typecheck": "node scripts/ss.mjs typecheck",
+    "test": "node scripts/ss.mjs test",
+    "generate:icons": "node scripts/ss.mjs generate-icons",
+    "build": "node scripts/ss.mjs build-deploy",
+    "build:deploy": "node scripts/ss.mjs build-deploy",
+    "build:singlefile": "node scripts/ss.mjs build-singlefile",
+    "build:pwa": "node scripts/ss.mjs build-pwa",
+    "verify:singlefile": "node scripts/ss.mjs verify-singlefile",
+    "verify:pwa": "node scripts/ss.mjs verify-pwa",
+    "verify:e2e": "node scripts/ss.mjs verify-e2e",
+    "verify:all": "node scripts/ss.mjs verify-all"
+  },
+  "dependencies": {
+    "jszip": "^3.10.1",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.5",
+    "@vitejs/plugin-react": "^4.4.1",
+    "playwright-core": "^1.52.0",
+    "tailwindcss": "^4.1.7",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vite-plugin-pwa": "^1.0.0",
+    "vite-plugin-singlefile": "^2.2.0",
+    "vitest": "^3.1.4"
+  }
+}

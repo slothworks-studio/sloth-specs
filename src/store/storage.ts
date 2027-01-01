@@ -1,0 +1,474 @@
+import type { SlothSpecsProject } from '../model/types';
+import { validateProjectJson } from '../model/ids';
+
+const DB_NAME = 'sloth-specs-db';
+const DB_VERSION = 1;
+const STORE_PROJECTS = 'projects';
+const STORE_META = 'meta';
+const LS_PROJECTS_KEY = 'sloth-specs:projects:v1';
+const LS_META_KEY = 'sloth-specs:meta:v1';
+const LS_PROBE_KEY = '__sloth_specs_probe';
+
+const LEGACY_DB_NAME = 'quick-specs-db';
+const LEGACY_LS_PROJECTS_KEY = 'quick-specs:projects:v1';
+const LEGACY_LS_META_KEY = 'quick-specs:meta:v1';
+const META_MIGRATED_KEY = 'migratedFromQuickSpecs';
+
+type BackendKind = 'indexeddb' | 'localstorage' | 'memory';
+
+const memoryProjects = new Map<string, SlothSpecsProject>();
+const memoryMeta = new Map<string, string>();
+let resolvedBackend: BackendKind | null = null;
+let dbPromise: Promise<IDBDatabase> | null = null;
+let migrationPromise: Promise<void> | null = null;
+let persistRequested = false;
+
+export function __resetStorageForTesting(): void {
+  resolvedBackend = null;
+  dbPromise = null;
+  migrationPromise = null;
+  persistRequested = false;
+  memoryProjects.clear();
+  memoryMeta.clear();
+}
+
+function requestStoragePersistenceOnce(): void {
+  if (persistRequested) return;
+  if (typeof window === 'undefined' || !window.isSecureContext) return;
+  if (typeof navigator === 'undefined' || !navigator.storage?.persist) return;
+  persistRequested = true;
+  void navigator.storage.persist().catch(() => {});
+}
+
+function openIdb(name = DB_NAME, version = DB_VERSION): Promise<IDBDatabase> {
+  if (name === DB_NAME && dbPromise) return dbPromise;
+  const promise = new Promise<IDBDatabase>((resolve, reject) => {
+    try {
+      if (typeof indexedDB === 'undefined') {
+        reject(new Error('IndexedDB unavailable'));
+        return;
+      }
+      const req = indexedDB.open(name, version);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_PROJECTS)) {
+          db.createObjectStore(STORE_PROJECTS, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(STORE_META)) {
+          db.createObjectStore(STORE_META, { keyPath: 'key' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'));
+      req.onblocked = () => reject(new Error('IndexedDB open blocked'));
+    } catch (err) {
+      reject(err);
+    }
+  });
+  if (name === DB_NAME) dbPromise = promise;
+  return promise;
+}
+
+async function idbGetMeta(db: IDBDatabase, key: string): Promise<string | undefined> {
+  return new Promise<string | undefined>((resolve, reject) => {
+    const tx = db.transaction(STORE_META, 'readonly');
+    const req = tx.objectStore(STORE_META).get(key);
+    req.onsuccess = () => resolve(req.result?.value as string | undefined);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbSetMeta(db: IDBDatabase, key: string, value: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_META, 'readwrite');
+    tx.objectStore(STORE_META).put({ key, value });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function idbGetAllProjects(db: IDBDatabase): Promise<SlothSpecsProject[]> {
+  return new Promise<SlothSpecsProject[]>((resolve, reject) => {
+    const tx = db.transaction(STORE_PROJECTS, 'readonly');
+    const req = tx.objectStore(STORE_PROJECTS).getAll();
+    req.onsuccess = () => resolve((req.result as SlothSpecsProject[]) ?? []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbGetAllMeta(db: IDBDatabase): Promise<Array<{ key: string; value: string }>> {
+  if (!db.objectStoreNames.contains(STORE_META)) return [];
+  return new Promise<Array<{ key: string; value: string }>>((resolve, reject) => {
+    const tx = db.transaction(STORE_META, 'readonly');
+    const req = tx.objectStore(STORE_META).getAll();
+    req.onsuccess = () => resolve((req.result as Array<{ key: string; value: string }>) ?? []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function legacyIdbExists(): Promise<boolean> {
+  if (typeof indexedDB === 'undefined') return false;
+  const idbWithList = indexedDB as IDBFactory & {
+    databases?: () => Promise<Array<{ name?: string }>>;
+  };
+  if (typeof idbWithList.databases !== 'function') return false;
+  try {
+    const dbs = await idbWithList.databases();
+    return dbs.some((info) => info.name === LEGACY_DB_NAME);
+  } catch {
+    return false;
+  }
+}
+
+async function migrateLegacyStorage(backend: BackendKind): Promise<void> {
+  if (backend === 'indexeddb') {
+    const db = await openIdb();
+    const migrated = await idbGetMeta(db, META_MIGRATED_KEY);
+    if (migrated === '1') return;
+
+    const currentProjects = await idbGetAllProjects(db);
+    if (currentProjects.length === 0 && (await legacyIdbExists())) {
+      try {
+        const legacyDb = await new Promise<IDBDatabase>((resolve, reject) => {
+          const req = indexedDB.open(LEGACY_DB_NAME);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error ?? new Error('Legacy DB open failed'));
+          req.onblocked = () => reject(new Error('Legacy DB open blocked'));
+        });
+        try {
+          const legacyProjects = legacyDb.objectStoreNames.contains(STORE_PROJECTS)
+            ? await idbGetAllProjects(legacyDb)
+            : [];
+          const legacyMeta = await idbGetAllMeta(legacyDb);
+
+          if (legacyProjects.length > 0 || legacyMeta.length > 0) {
+            await new Promise<void>((resolve, reject) => {
+              const tx = db.transaction([STORE_PROJECTS, STORE_META], 'readwrite');
+              const projStore = tx.objectStore(STORE_PROJECTS);
+              for (const proj of legacyProjects) {
+                projStore.put(proj);
+              }
+              const metaStore = tx.objectStore(STORE_META);
+              for (const entry of legacyMeta) {
+                if (entry?.key && typeof entry.value === 'string') {
+                  metaStore.put(entry);
+                }
+              }
+              tx.oncomplete = () => resolve();
+              tx.onerror = () => reject(tx.error);
+            });
+          }
+        } finally {
+          legacyDb.close();
+        }
+      } catch {
+        // Best-effort migration only; never block app startup
+      }
+    }
+    await idbSetMeta(db, META_MIGRATED_KEY, '1');
+    return;
+  }
+
+  if (backend === 'localstorage') {
+    try {
+      const metaRaw = localStorage.getItem(LS_META_KEY);
+      const metaObj = metaRaw ? (JSON.parse(metaRaw) as Record<string, string>) : {};
+      if (metaObj[META_MIGRATED_KEY] === '1') return;
+
+      const currentProjRaw = localStorage.getItem(LS_PROJECTS_KEY);
+      if (!currentProjRaw) {
+        const legacyProjRaw = localStorage.getItem(LEGACY_LS_PROJECTS_KEY);
+        if (legacyProjRaw) {
+          localStorage.setItem(LS_PROJECTS_KEY, legacyProjRaw);
+        }
+      }
+
+      const legacyMetaRaw = localStorage.getItem(LEGACY_LS_META_KEY);
+      if (legacyMetaRaw) {
+        const legacyMeta = JSON.parse(legacyMetaRaw) as Record<string, string>;
+        for (const [k, v] of Object.entries(legacyMeta)) {
+          if (metaObj[k] === undefined && typeof v === 'string') {
+            metaObj[k] = v;
+          }
+        }
+      }
+      metaObj[META_MIGRATED_KEY] = '1';
+      localStorage.setItem(LS_META_KEY, JSON.stringify(metaObj));
+    } catch {
+      // Best-effort migration only
+    }
+  }
+}
+
+async function detectBackend(): Promise<BackendKind> {
+  if (resolvedBackend) {
+    if (migrationPromise) await migrationPromise;
+    return resolvedBackend;
+  }
+  try {
+    const db = await openIdb();
+    // Smoke-test read transaction
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readonly');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.objectStore(STORE_META).get('__probe');
+    });
+    resolvedBackend = 'indexeddb';
+    migrationPromise = migrateLegacyStorage('indexeddb').catch(() => {});
+    await migrationPromise;
+    return resolvedBackend;
+  } catch {
+    // Fallback to localStorage (useful under restrictive file:// policies)
+  }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(LS_PROBE_KEY, '1');
+      localStorage.removeItem(LS_PROBE_KEY);
+      resolvedBackend = 'localstorage';
+      migrationPromise = migrateLegacyStorage('localstorage').catch(() => {});
+      await migrationPromise;
+      return resolvedBackend;
+    }
+  } catch {
+    // Fallback to in-memory
+  }
+  resolvedBackend = 'memory';
+  return resolvedBackend;
+}
+
+export async function getStorageBackendName(): Promise<BackendKind> {
+  return detectBackend();
+}
+
+export async function loadAllProjects(): Promise<SlothSpecsProject[]> {
+  const backend = await detectBackend();
+  if (backend === 'indexeddb') {
+    const db = await openIdb();
+    const list = await idbGetAllProjects(db);
+    return list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+  if (backend === 'localstorage') {
+    try {
+      const raw = localStorage.getItem(LS_PROJECTS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as SlothSpecsProject[];
+      return Array.isArray(parsed)
+        ? parsed.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        : [];
+    } catch {
+      return [];
+    }
+  }
+  return Array.from(memoryProjects.values()).sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt),
+  );
+}
+
+export async function saveProject(project: SlothSpecsProject): Promise<void> {
+  requestStoragePersistenceOnce();
+  const backend = await detectBackend();
+  if (backend === 'indexeddb') {
+    const db = await openIdb();
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_PROJECTS, 'readwrite');
+      tx.objectStore(STORE_PROJECTS).put(project);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+  if (backend === 'localstorage') {
+    const existing = await loadAllProjects();
+    const filtered = existing.filter((p) => p.id !== project.id);
+    filtered.push(project);
+    try {
+      localStorage.setItem(LS_PROJECTS_KEY, JSON.stringify(filtered));
+    } catch {
+      memoryProjects.set(project.id, project);
+    }
+    return;
+  }
+  memoryProjects.set(project.id, project);
+}
+
+export async function deleteProjectById(projectId: string): Promise<void> {
+  const backend = await detectBackend();
+  if (backend === 'indexeddb') {
+    const db = await openIdb();
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_PROJECTS, 'readwrite');
+      tx.objectStore(STORE_PROJECTS).delete(projectId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+  if (backend === 'localstorage') {
+    const existing = await loadAllProjects();
+    const filtered = existing.filter((p) => p.id !== projectId);
+    try {
+      localStorage.setItem(LS_PROJECTS_KEY, JSON.stringify(filtered));
+    } catch {
+      memoryProjects.delete(projectId);
+    }
+    return;
+  }
+  memoryProjects.delete(projectId);
+}
+
+export async function getMeta(key: string): Promise<string | undefined> {
+  const backend = await detectBackend();
+  if (backend === 'indexeddb') {
+    const db = await openIdb();
+    return idbGetMeta(db, key);
+  }
+  if (backend === 'localstorage') {
+    try {
+      const raw = localStorage.getItem(LS_META_KEY);
+      if (!raw) return undefined;
+      const obj = JSON.parse(raw) as Record<string, string>;
+      return obj[key];
+    } catch {
+      return undefined;
+    }
+  }
+  return memoryMeta.get(key);
+}
+
+export async function setMeta(key: string, value: string): Promise<void> {
+  const backend = await detectBackend();
+  if (backend === 'indexeddb') {
+    const db = await openIdb();
+    return idbSetMeta(db, key, value);
+  }
+  if (backend === 'localstorage') {
+    try {
+      const raw = localStorage.getItem(LS_META_KEY);
+      const obj = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+      obj[key] = value;
+      localStorage.setItem(LS_META_KEY, JSON.stringify(obj));
+    } catch {
+      memoryMeta.set(key, value);
+    }
+    return;
+  }
+  memoryMeta.set(key, value);
+}
+
+export interface FilePickerHandle {
+  getFile: () => Promise<File>;
+  createWritable: () => Promise<{
+    write: (data: string) => Promise<void>;
+    close: () => Promise<void>;
+  }>;
+  name?: string;
+}
+
+interface FsWindow {
+  showOpenFilePicker?: (opts: unknown) => Promise<FilePickerHandle[]>;
+  showSaveFilePicker?: (opts: unknown) => Promise<FilePickerHandle>;
+}
+
+export function supportsFileSystemAccess(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window as unknown as FsWindow;
+  return typeof w.showOpenFilePicker === 'function' && typeof w.showSaveFilePicker === 'function';
+}
+
+export async function openProjectFromFile(): Promise<
+  { ok: true; project: SlothSpecsProject; handle: FilePickerHandle } | { ok: false; error: string; cancelled?: boolean }
+> {
+  const w = window as unknown as FsWindow;
+  if (typeof w.showOpenFilePicker !== 'function') {
+    return { ok: false, error: 'File System Access API is not available in this browser.' };
+  }
+  try {
+    const [handle] = await w.showOpenFilePicker({
+      multiple: false,
+      types: [
+        {
+          description: 'Sloth Specs Project',
+          accept: { 'application/json': ['.json', '.slothspecs.json', '.quickspecs.json'] },
+        },
+      ],
+    });
+    const file = await handle.getFile();
+    const text = await file.text();
+    const parsed = JSON.parse(text) as unknown;
+    const validated = validateProjectJson(parsed);
+    if (!validated.ok) return validated;
+    return { ok: true, project: validated.project, handle };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return { ok: false, error: 'Cancelled', cancelled: true };
+    }
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to open file.' };
+  }
+}
+
+export async function saveProjectToFile(
+  project: SlothSpecsProject,
+  existingHandle?: FilePickerHandle | null,
+): Promise<{ ok: true; handle: FilePickerHandle } | { ok: false; error: string; cancelled?: boolean }> {
+  const w = window as unknown as FsWindow;
+  try {
+    let handle = existingHandle ?? null;
+    if (!handle) {
+      if (typeof w.showSaveFilePicker !== 'function') {
+        return { ok: false, error: 'File System Access API is not available in this browser.' };
+      }
+      handle = await w.showSaveFilePicker({
+        suggestedName: `${project.slug || 'project'}.slothspecs.json`,
+        types: [
+          {
+            description: 'Sloth Specs Project',
+            accept: { 'application/json': ['.json'] },
+          },
+        ],
+      });
+    }
+    const writable = await handle.createWritable();
+    await writable.write(JSON.stringify(project, null, 2));
+    await writable.close();
+    return { ok: true, handle };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return { ok: false, error: 'Cancelled', cancelled: true };
+    }
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to save file.' };
+  }
+}
+
+export function triggerDownload(content: string | Blob, filename: string, mimeType: string): void {
+  const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function exportProjectJsonFile(project: SlothSpecsProject): void {
+  triggerDownload(
+    JSON.stringify(project, null, 2),
+    `${project.slug || 'project'}.slothspecs.json`,
+    'application/json',
+  );
+}
+
+export async function importProjectJsonFile(
+  file: File,
+): Promise<{ ok: true; project: SlothSpecsProject } | { ok: false; error: string }> {
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text) as unknown;
+    return validateProjectJson(parsed);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? `Invalid JSON: ${err.message}` : 'Failed to parse JSON file.',
+    };
+  }
+}
