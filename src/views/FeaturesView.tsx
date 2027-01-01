@@ -14,6 +14,13 @@ import { EditorDrawer } from '../components/common/EditorDrawer';
 import { ReadOnlyTextCard } from '../components/common/ReadOnlyTextCard';
 import { arrayMove, DragHandle, usePointerReorder } from '../components/common/usePointerReorder';
 
+const PRIORITY_ORDER: ReadonlyArray<FeatureDef['priority']> = ['must', 'should', 'nice'];
+
+function nextFeaturePriority(current: FeatureDef['priority']): FeatureDef['priority'] {
+  const idx = PRIORITY_ORDER.indexOf(current);
+  return PRIORITY_ORDER[(idx + 1) % PRIORITY_ORDER.length];
+}
+
 const PRIORITY_META: Record<FeatureDef['priority'], { label: string; style: string }> = {
   must: {
     label: 'Must',
@@ -158,7 +165,7 @@ export const FeaturesView: React.FC = () => {
             id,
             title: parentFeatureId ? 'New Sub-Feature' : 'New Feature',
             description: '',
-            priority: 'should',
+            priority: 'must',
             parentFeatureId,
             roleIds: [],
             schemaIds: [],
@@ -168,6 +175,15 @@ export const FeaturesView: React.FC = () => {
         ],
       };
     });
+  };
+
+  const cycleFeaturePriority = (featId: string) => {
+    updateProject((prev) => ({
+      ...prev,
+      features: prev.features.map((f) =>
+        f.id === featId ? { ...f, priority: nextFeaturePriority(f.priority) } : f,
+      ),
+    }));
   };
 
   const addRequirement = () => {
@@ -392,13 +408,23 @@ export const FeaturesView: React.FC = () => {
               const active = selected?.id === feat.id;
               const pMeta = PRIORITY_META[feat.priority];
               return (
-                <button
+                <div
                   key={feat.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
+                  data-feature-row={feat.id}
                   onClick={() => {
                     setSelectedId('featureId', feat.id);
                     setSelectedId('highlightReqId', null);
                     setTagFilter('__ALL__');
+                  }}
+                  onKeyDown={(e) => {
+                    if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+                      e.preventDefault();
+                      setSelectedId('featureId', feat.id);
+                      setSelectedId('highlightReqId', null);
+                      setTagFilter('__ALL__');
+                    }
                   }}
                   className={`w-full text-left rounded-lg px-2.5 py-2 border transition-colors cursor-pointer min-w-0 ${
                     isChild ? 'pl-5' : ''
@@ -411,9 +437,19 @@ export const FeaturesView: React.FC = () => {
                       {isChild && <span className="qs-muted font-mono shrink-0">↳</span>}
                       <span className="truncate">{feat.title}</span>
                     </span>
-                    <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded border shrink-0 ${pMeta.style}`}>
+                    <button
+                      type="button"
+                      data-priority-toggle={feat.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        cycleFeaturePriority(feat.id);
+                      }}
+                      aria-label={`Cycle priority for ${feat.title} (currently ${pMeta.label})`}
+                      title="Click to cycle priority (Must → Should → Nice)"
+                      className={`text-[10px] font-medium px-1.5 py-0.5 rounded border shrink-0 cursor-pointer transition hover:brightness-110 hover:ring-1 hover:ring-current/30 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 ${pMeta.style}`}
+                    >
                       {pMeta.label}
-                    </span>
+                    </button>
                   </div>
                   <div className="flex items-center justify-between gap-2 mt-1 text-[10px] qs-muted">
                     <span className="font-mono">{feat.id}</span>
@@ -421,7 +457,7 @@ export const FeaturesView: React.FC = () => {
                       {feat.requirements.length} req{feat.requirements.length === 1 ? '' : 's'}
                     </span>
                   </div>
-                </button>
+                </div>
               );
             })
           )}

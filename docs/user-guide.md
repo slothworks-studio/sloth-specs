@@ -98,6 +98,7 @@ Every item receives a permanent, monotonically increasing ID that never changes 
 
 ### Features & Requirements
 - **3-pane layout:** Features list (left) · Selected Feature & Requirements list (center) · Requirement Details Inspector (right).
+- **Quick priority cycling:** New features and sub-features default to **Must** priority. Click any feature's **Must** / **Should** / **Nice** pill in the left list to cycle its priority directly (`Must` → `Should` → `Nice` → `Must`), or use the priority dropdown in the feature header.
 - **1-level Sub-Features:** Assign an optional `Parent Feature` (or click **Add Sub-Feature**) to nest sub-features one level deep (`↳`).
 - **Tags / Virtual Groups:** Add lightweight tags to requirements, filter with tag chips, or enable **Group by Tag** to organize large requirement sets. Grouped tags also export as `### <Tag>` headings in Markdown.
 

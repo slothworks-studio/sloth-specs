@@ -391,10 +391,36 @@ async function main() {
       await page.waitForTimeout(100);
       await assertNoOverlaps(page, 'Roles');
 
-      // Features 3-pane calm layout + requirement tags + Group by Tag + 1-level parent feature
+      // Features 3-pane calm layout + priority pill cycling + default Must + requirement tags + Group by Tag + 1-level parent feature
       await page.locator('aside nav').getByRole('button', { name: /Features/ }).click();
       await page.waitForTimeout(150);
       assert.equal(await page.getByTestId('requirement-inspector').count(), 0, 'Expected requirement inspector closed initially');
+
+      // Verify 1-click priority pill cycling stays in sync with center-pane priority Select
+      const feat1PriorityBtn = page.locator('[data-priority-toggle="FEAT-01"]');
+      const priorityCombo = page.getByRole('combobox', { name: 'Feature priority' });
+      assert.equal((await feat1PriorityBtn.innerText()).trim(), 'Must');
+      assert.ok((await priorityCombo.innerText()).includes('Must have'), 'Expected FEAT-01 combobox to show Must have');
+      await feat1PriorityBtn.click();
+      assert.equal((await feat1PriorityBtn.innerText()).trim(), 'Should');
+      assert.ok((await priorityCombo.innerText()).includes('Should have'), 'Expected combobox synced to Should have');
+      await feat1PriorityBtn.click();
+      assert.equal((await feat1PriorityBtn.innerText()).trim(), 'Nice');
+      assert.ok((await priorityCombo.innerText()).includes('Nice to have'), 'Expected combobox synced to Nice to have');
+      await feat1PriorityBtn.click();
+      assert.equal((await feat1PriorityBtn.innerText()).trim(), 'Must');
+      assert.ok((await priorityCombo.innerText()).includes('Must have'), 'Expected combobox cycled back to Must have');
+
+      // Verify new feature defaults to Must priority, then undo cleanly
+      await page.locator('div.p-3', { hasText: /^Features \(/ }).getByRole('button', { name: 'Add', exact: true }).click();
+      await page.locator('[data-priority-toggle="FEAT-04"]').waitFor({ state: 'visible' });
+      assert.equal((await page.locator('[data-priority-toggle="FEAT-04"]').innerText()).trim(), 'Must', 'Expected new feature to default to Must');
+      assert.ok((await priorityCombo.innerText()).includes('Must have'), 'Expected new feature combobox to default to Must have');
+      await page.getByRole('button', { name: 'Undo', exact: true }).click();
+      await page.locator('[data-feature-row="FEAT-01"]').click();
+      await page.waitForTimeout(100);
+      console.log('  OK: Feature priority pill cycling & default Must priority verified');
+
       assert.ok((await page.locator('[data-req-row="REQ-01.1"] [data-drag-handle]').count()) === 1, 'Expected drag handle on requirement row');
       assert.equal(await page.getByRole('button', { name: 'Move requirement up' }).count(), 0, 'Expected no up/down arrow reorder buttons in Features');
       await page.getByRole('button', { name: 'Group by Tag' }).click();

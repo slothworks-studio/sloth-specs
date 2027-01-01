@@ -381,7 +381,7 @@ export interface SlothSpecsProject {
 3. **Roles & Personas:**
    - Card/master-detail list of Roles (`ROLE-XX`): title, relationship to system, goals, permissions, out-of-scope constraints, plus automatic Backlinks showing every Feature, Shell, and Module linked to that Role.
 4. **Feature Design:**
-   - Master-detail list of Features (`FEAT-XX`): title, priority (`must`/`should`/`nice`), description (supports `@ID` autocomplete), structured link pickers for Roles, Schemas, Resources/Functions.
+   - Master-detail list of Features (`FEAT-XX`): title, priority (`must`/`should`/`nice`, defaulting to `must` for new features and sub-features; clicking the priority pill in the feature list cycles `must` → `should` → `nice` → `must`), description (supports `@ID` autocomplete), structured link pickers for Roles, Schemas, Resources/Functions.
    - **Bulleted Requirements list (`REQ-XX.1`, `REQ-XX.2`, ...):** Add/remove/reorder bullets; each requirement has rich text input with `@ID` inline autocomplete & clickable chips, plus quick inline chips to attach Schemas, Resources/Functions, Roles, and UI Components.
 5. **UI/UX — Shell Designer, Component Designer & Click-Through Preview:**
    - Detailed in Section 6 below.
