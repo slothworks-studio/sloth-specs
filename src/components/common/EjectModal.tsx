@@ -81,7 +81,9 @@ export const EjectModal: React.FC<EjectModalProps> = ({
               {mode === 'folder' ? (
                 <li>
                   Deletes <code className="font-mono">docs/sloth-specs.json</code> (and root{' '}
-                  <code className="font-mono">sloth-specs.json</code> if present) and unlinks this folder.
+                  <code className="font-mono">sloth-specs.json</code> or local{' '}
+                  <code className="font-mono">.sloth-specs/work-queue.json</code> if present) and
+                  unlinks this folder.
                 </li>
               ) : (
                 <li>

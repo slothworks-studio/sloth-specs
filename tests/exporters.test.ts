@@ -57,7 +57,20 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
     expect(agents).toContain('docs/scripts.md');
     expect(agents).toContain('docs/pages/DOC-01-keyboard-shortcuts.md');
     expect(agents).toContain('docs/sloth-specs.json');
+    expect(agents).toContain('Canonical JSON Edit Checklist');
+    expect(agents).toContain('sloth-specs validate');
     expect(agents).toContain('https://specs.slothworks.studio/#p=rustcalc&id=REQ-01.1');
+
+    const canonicalRaw = await loaded.file('docs/sloth-specs.json')!.async('string');
+    const canonical = JSON.parse(canonicalRaw) as {
+      $schema?: string;
+      schemaVersion: number;
+      designSystem?: { assets: Array<Record<string, unknown>> };
+    };
+    expect(canonical.$schema).toBe('https://specs.slothworks.studio/schema/v4.json');
+    expect(canonical.schemaVersion).toBe(4);
+    expect(canonical.designSystem?.assets[0].assetPath).toBe('docs/assets/AST-01-calculator-layout-mockup.svg');
+    expect('dataUrl' in (canonical.designSystem?.assets[0] ?? {})).toBe(false);
 
     const terminology = await loaded.file('docs/terminology.md')!.async('string');
     expect(terminology).toContain('| Term | Meaning |');
@@ -112,8 +125,24 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
     expect(agents).not.toContain(SLOTH_SPECS_START);
     expect(agents).not.toContain('docs/sloth-specs.json');
     expect(agents).not.toContain('Working with Sloth Specs');
+    expect(agents).not.toContain('Canonical JSON Edit Checklist');
+    expect(agents).not.toContain('.sloth-specs/work-queue.json');
     expect(agents).toContain('docs/scripts.md');
     expect(agents).toContain('docs/pages/DOC-01-keyboard-shortcuts.md');
+  });
+
+  it('renders checked checkboxes for done requirements and deferred notes in FEAT-XX.md', () => {
+    const sample = createSampleProject();
+    const feat3 = sample.features.find((f) => f.id === 'FEAT-03')!;
+    feat3.requirements[0].status = 'done';
+    feat3.requirements[2].status = 'deferred';
+    const files = generateWikiFiles(sample);
+    const feat3Md = files.find((f) => f.path === 'docs/features/FEAT-03-calculation-history-tape.md')!.content;
+    expect(feat3Md).toContain('- [x] `REQ-03.1` implemented and verified.');
+    expect(feat3Md).toContain('*(done)*');
+    expect(feat3Md).toContain('- [ ] `REQ-03.2` implemented and verified.');
+    expect(feat3Md).toContain('- [ ] `REQ-03.3` _(deferred — out of current build scope)_.');
+    expect(feat3Md).toContain('*(deferred)*');
   });
 
   it('produces a single-file Markdown spec with Mermaid blocks, scripts, pages, and ASCII layouts', () => {

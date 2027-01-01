@@ -508,6 +508,7 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
   for (const feat of project.features) {
     const directOrReqBacked = isFeatBacked(feat);
     for (const req of feat.requirements) {
+      if (req.status === 'deferred') continue;
       const reqOut = outgoing.get(req.id) ?? [];
       const reqIn = incoming.get(req.id) ?? [];
       const reqBacked =
@@ -522,10 +523,12 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
         });
       }
     }
+    const allReqsDeferred =
+      feat.requirements.length > 0 && feat.requirements.every((r) => r.status === 'deferred');
     const childBacked = project.features.some(
       (child) => child.parentFeatureId === feat.id && isFeatBacked(child),
     );
-    if (!directOrReqBacked && !childBacked) {
+    if (!directOrReqBacked && !childBacked && !allReqsDeferred) {
       addIssue({
         rule: 'unbacked_feature_or_req',
         severity: 'warning',

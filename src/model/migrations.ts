@@ -311,6 +311,15 @@ const MIGRATION_STEPS: MigrationStep[] = [
       };
     },
   },
+  {
+    from: 3,
+    to: 4,
+    description: 'Add requirement status (open|done|deferred) and externalized assetPath support',
+    run: (raw) => ({
+      ...raw,
+      schemaVersion: 4,
+    }),
+  },
 ];
 
 export interface MigrationResult {
@@ -376,7 +385,29 @@ export function migrateProject(input: unknown): MigrationResult {
     colors: Array.isArray(ds?.colors) ? ds.colors : [],
     tokens: Array.isArray(ds?.tokens) ? ds.tokens : [],
     rules: Array.isArray(ds?.rules) ? ds.rules : [],
-    assets: Array.isArray(ds?.assets) ? ds.assets : [],
+    assets: Array.isArray(ds?.assets)
+      ? (ds.assets as unknown[])
+          .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object' && !Array.isArray(a)))
+          .map((a) => {
+            const rawAssetPath = typeof a.assetPath === 'string' && a.assetPath.trim() ? a.assetPath.trim() : undefined;
+            const rawByteSize = typeof a.byteSize === 'number' && Number.isFinite(a.byteSize) && a.byteSize >= 0 ? a.byteSize : 0;
+            const asset: SlothSpecsProject['designSystem'] extends undefined ? never : NonNullable<SlothSpecsProject['designSystem']>['assets'][number] = {
+              ...(a as unknown as NonNullable<SlothSpecsProject['designSystem']>['assets'][number]),
+              id: typeof a.id === 'string' ? a.id : '',
+              title: typeof a.title === 'string' ? a.title : '',
+              filename: typeof a.filename === 'string' ? a.filename : '',
+              mimeType: typeof a.mimeType === 'string' ? a.mimeType : 'application/octet-stream',
+              dataUrl: typeof a.dataUrl === 'string' ? a.dataUrl : '',
+              byteSize: rawByteSize,
+            };
+            if (rawAssetPath) {
+              asset.assetPath = rawAssetPath;
+            } else {
+              delete asset.assetPath;
+            }
+            return asset;
+          })
+      : [],
   };
 
   const rawTerminology = working.terminology;
@@ -530,6 +561,7 @@ export function migrateProject(input: unknown): MigrationResult {
   if (!Array.isArray(working.roles)) structChanged = true;
 
   const VALID_PRIORITIES = new Set(['must', 'should', 'nice']);
+  const VALID_REQ_STATUSES = new Set(['open', 'done', 'deferred']);
   const features: SlothSpecsProject['features'] = asObjArr(working.features).map((f) => {
     if (
       !Array.isArray(f.roleIds) ||
@@ -551,10 +583,17 @@ export function migrateProject(input: unknown): MigrationResult {
       ) {
         structChanged = true;
       }
+      if (r.status !== undefined && !VALID_REQ_STATUSES.has(r.status as string)) {
+        structChanged = true;
+      }
+      const status = VALID_REQ_STATUSES.has(r.status as string)
+        ? (r.status as NonNullable<SlothSpecsProject['features'][number]['requirements'][number]['status']>)
+        : 'open';
       return {
         ...(r as unknown as SlothSpecsProject['features'][number]['requirements'][number]),
         id: asStr(r.id),
         text: asStr(r.text),
+        status,
         tags: asStrArr(r.tags),
         schemaIds: asStrArr(r.schemaIds),
         resourceRefs: asStrArr(r.resourceRefs),
@@ -701,6 +740,8 @@ export function migrateProject(input: unknown): MigrationResult {
   if (!specAppUrl) {
     delete project.specAppUrl;
   }
+  // Strip JSON Schema annotation cleanly without flagging a migration
+  delete (project as unknown as Record<string, unknown>).$schema;
 
   const migrated =
     appliedSteps.length > 0 ||

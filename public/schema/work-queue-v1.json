@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://specs.slothworks.studio/schema/work-queue-v1.json",
+  "title": "SlothSpecsWorkQueue",
+  "description": "Local gitignored work queue schema for .sloth-specs/work-queue.json synced between Sloth Specs and local coding agents.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "counter",
+    "items"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "projectSlug": {
+      "type": "string"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "counter": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "title",
+          "description",
+          "linkedIds",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^WI-\\d+$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "bug",
+              "change",
+              "draft"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "queued",
+              "in_progress",
+              "done"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "linkedIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expectedBehavior": {
+            "type": "string"
+          },
+          "resolutionNote": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}

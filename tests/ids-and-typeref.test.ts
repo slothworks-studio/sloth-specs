@@ -86,6 +86,17 @@ describe('TypeRef formatting & serialization', () => {
       expect(ok.migrated).toBe(false);
     }
 
+    // $schema annotation is stripped cleanly without flagging a migration
+    const withSchemaKey = validateProjectJson({
+      $schema: 'https://specs.slothworks.studio/schema/v4.json',
+      ...JSON.parse(JSON.stringify(sample)),
+    });
+    expect(withSchemaKey.ok).toBe(true);
+    if (withSchemaKey.ok) {
+      expect(withSchemaKey.migrated).toBe(false);
+      expect('$schema' in withSchemaKey.project).toBe(false);
+    }
+
     expect(validateProjectJson(null).ok).toBe(false);
     expect(validateProjectJson({ schemaVersion: 0, name: 'Bad' }).ok).toBe(false);
     expect(validateProjectJson({ schemaVersion: 99, name: 'Future' }).ok).toBe(false);
@@ -121,7 +132,7 @@ describe('TypeRef formatting & serialization', () => {
     if (res.ok) {
       expect(res.migrated).toBe(true);
       expect(res.fromVersion).toBe(1);
-      expect(res.project.schemaVersion).toBe(3);
+      expect(res.project.schemaVersion).toBe(4);
       expect(res.project.pages).toEqual([]);
       expect(res.project.scripts).toEqual([]);
       expect(res.project.overview.stack).toBeUndefined();
@@ -151,11 +162,11 @@ describe('TypeRef formatting & serialization', () => {
       expect(res.project.counters.STK).toBe(4);
       expect(res.project.counters.CCC).toBe(3);
 
-      // Re-running migration on already-v3 project is a clean no-op
+      // Re-running migration on already-v4 project is a clean no-op
       const secondPass = migrateProject(res.project);
       expect(secondPass.migrated).toBe(false);
-      expect(secondPass.fromVersion).toBe(3);
-      expect(secondPass.toVersion).toBe(3);
+      expect(secondPass.fromVersion).toBe(4);
+      expect(secondPass.toVersion).toBe(4);
     }
   });
 

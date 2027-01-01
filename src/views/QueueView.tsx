@@ -16,6 +16,7 @@ import {
   importWorkQueueJsonFile,
 } from '../store/storage';
 import { EntityBadge } from '../components/common/EntityBadge';
+import { CopyLinkButton } from '../components/common/CopyLinkButton';
 import { EditorDrawer } from '../components/common/EditorDrawer';
 import { AutoGrowTextarea, MentionTextarea } from '../components/common/MentionInput';
 import { MarkdownText } from '../components/common/MarkdownText';
@@ -70,7 +71,10 @@ export const QueueView: React.FC = () => {
   const {
     project,
     traceIndex,
+    selectedIds: globalSelectedIds,
     jumpToEntity,
+    folderStatus,
+    folderName,
     workItems,
     workItemCounter,
     addWorkItem,
@@ -92,6 +96,7 @@ export const QueueView: React.FC = () => {
   const [focusNewId, setFocusNewId] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const lastHandledDeepLinkRef = useRef<string | null>(null);
 
   const editingItem = workItems.find((w) => w.id === editingId) ?? null;
 
@@ -102,6 +107,20 @@ export const QueueView: React.FC = () => {
       setFocusNewId(null);
     }
   }, [focusNewId, editingId]);
+
+  // Open the work item referenced by a WI-XX deep link (once per navigation, never re-opening on edits)
+  useEffect(() => {
+    const targetId = globalSelectedIds.highlightEntityId;
+    if (!targetId || !targetId.startsWith('WI-')) {
+      lastHandledDeepLinkRef.current = null;
+      return;
+    }
+    if (lastHandledDeepLinkRef.current === targetId) return;
+    if (workItems.some((w) => w.id === targetId)) {
+      lastHandledDeepLinkRef.current = targetId;
+      setEditingId(targetId);
+    }
+  }, [globalSelectedIds.highlightEntityId, workItems]);
 
   // Drop stale checked IDs after deletion or project switch
   useEffect(() => {
@@ -233,9 +252,20 @@ export const QueueView: React.FC = () => {
           <div>
             <h2 className="text-lg font-bold tracking-tight">Work Queue</h2>
             <p className="text-xs qs-muted mt-0.5">
-              Browser-local scratchpad for bugs, proposed changes, and requirement drafts — stored in{' '}
-              <code className="font-mono">IndexedDB</code> only (never touches{' '}
-              <code className="font-mono">docs/sloth-specs.json</code> or Git).
+              {folderStatus === 'linked' && folderName ? (
+                <>
+                  Synced locally to{' '}
+                  <code className="font-mono">{folderName}/.sloth-specs/work-queue.json</code>{' '}
+                  (gitignored) + <code className="font-mono">IndexedDB</code> — never touches{' '}
+                  <code className="font-mono">docs/sloth-specs.json</code> or Git.
+                </>
+              ) : (
+                <>
+                  Browser-local scratchpad for bugs, proposed changes, and requirement drafts — stored in{' '}
+                  <code className="font-mono">IndexedDB</code> only (links to gitignored{' '}
+                  <code className="font-mono">.sloth-specs/work-queue.json</code> when a folder is connected).
+                </>
+              )}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -475,6 +505,7 @@ export const QueueView: React.FC = () => {
                         >
                           <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
                         </button>
+                        <CopyLinkButton entityId={item.id} />
                         <Pencil
                           aria-hidden="true"
                           className={`w-3.5 h-3.5 qs-muted transition-opacity ${
@@ -500,6 +531,15 @@ export const QueueView: React.FC = () => {
                           Expected:
                         </span>
                         <span>{item.expectedBehavior.trim()}</span>
+                      </div>
+                    ) : null}
+
+                    {item.resolutionNote?.trim() ? (
+                      <div className="text-[11px] rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5">
+                        <span className="font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 mr-1.5 text-[10px]">
+                          Resolution:
+                        </span>
+                        <span>{item.resolutionNote.trim()}</span>
                       </div>
                     ) : null}
 
@@ -593,12 +633,15 @@ export const QueueView: React.FC = () => {
             </div>
 
             <div className="space-y-1.5">
-              <label
-                htmlFor="drawer-wi-title"
-                className="text-[11px] font-semibold uppercase tracking-wider qs-muted block"
-              >
-                Title
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="drawer-wi-title"
+                  className="text-[11px] font-semibold uppercase tracking-wider qs-muted block"
+                >
+                  Title
+                </label>
+                <CopyLinkButton entityId={editingItem.id} />
+              </div>
               <input
                 ref={titleInputRef}
                 id="drawer-wi-title"

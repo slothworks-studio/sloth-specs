@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Tag, Trash2, X } from 'lucide-react';
 import { useProjectStore } from '../store/ProjectStoreContext';
-import type { FeatureDef } from '../model/types';
+import type { FeatureDef, RequirementStatus } from '../model/types';
 import { nextId, nextReqId } from '../model/ids';
 import { EntityBadge } from '../components/common/EntityBadge';
 import { CopyLinkButton } from '../components/common/CopyLinkButton';
@@ -34,6 +34,28 @@ const PRIORITY_META: Record<FeatureDef['priority'], { label: string; style: stri
   nice: {
     label: 'Nice',
     style: 'bg-slate-500/15 text-slate-600 dark:text-slate-300 border-slate-500/40',
+  },
+};
+
+const REQ_STATUS_ORDER: ReadonlyArray<RequirementStatus> = ['open', 'done', 'deferred'];
+
+function nextReqStatus(current?: RequirementStatus): RequirementStatus {
+  const idx = REQ_STATUS_ORDER.indexOf(current ?? 'open');
+  return REQ_STATUS_ORDER[(idx + 1) % REQ_STATUS_ORDER.length];
+}
+
+const REQ_STATUS_META: Record<RequirementStatus, { label: string; style: string }> = {
+  open: {
+    label: 'Open',
+    style: 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/40',
+  },
+  done: {
+    label: 'Done',
+    style: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40',
+  },
+  deferred: {
+    label: 'Deferred',
+    style: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40',
   },
 };
 
@@ -206,6 +228,7 @@ export const FeaturesView: React.FC = () => {
                   {
                     id,
                     text: '',
+                    status: 'open',
                     tags: initialTags,
                     schemaIds: [],
                     resourceRefs: [],
@@ -304,13 +327,33 @@ export const FeaturesView: React.FC = () => {
     return parts;
   };
 
+  const setRequirementStatus = (reqId: string, status: RequirementStatus) => {
+    if (!selected) return;
+    updateProject((prev) => ({
+      ...prev,
+      features: prev.features.map((f) =>
+        f.id === selected.id
+          ? {
+              ...f,
+              requirements: f.requirements.map((r) =>
+                r.id === reqId ? { ...r, status } : r,
+              ),
+            }
+          : f,
+      ),
+    }));
+  };
+
   const renderRequirementRow = (req: FeatureDef['requirements'][number]) => {
     if (!selected) return null;
     const fullIdx = selected.requirements.findIndex((r) => r.id === req.id);
     const dragItem = reqReorder.getItemProps(req.id, fullIdx);
     const isSelected = selectedReq?.id === req.id;
     const summaryParts = formatReqSummary(req);
-    const unlinked = req.componentIds.length === 0 && req.resourceRefs.length === 0;
+    const status: RequirementStatus = req.status ?? 'open';
+    const sMeta = REQ_STATUS_META[status];
+    const unlinked =
+      status !== 'deferred' && req.componentIds.length === 0 && req.resourceRefs.length === 0;
     const tags = req.tags ?? [];
 
     return (
@@ -338,7 +381,7 @@ export const FeaturesView: React.FC = () => {
           isSelected
             ? 'border-emerald-400 bg-emerald-500/10 ring-1 ring-emerald-400/50'
             : 'qs-border-subtle qs-surface-2/40 hover:border-cyan-500/40'
-        } ${dragItem.className}`}
+        } ${status === 'deferred' ? 'opacity-75' : ''} ${dragItem.className}`}
       >
         <DragHandle {...reqReorder.getHandleProps(req.id, fullIdx)} className="mt-0.5" />
         <div className="flex-1 min-w-0 space-y-2">
@@ -353,6 +396,19 @@ export const FeaturesView: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <div className="flex flex-wrap items-center gap-1.5 min-w-0">
               <EntityBadge id={req.id} idOnly />
+              <button
+                type="button"
+                data-req-status-toggle={req.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRequirementStatus(req.id, nextReqStatus(status));
+                }}
+                aria-label={`Cycle status for ${req.id} (currently ${sMeta.label})`}
+                title="Click to cycle status (Open → Done → Deferred)"
+                className={`text-[10px] font-medium px-2 py-0.5 rounded-full border shrink-0 cursor-pointer transition hover:brightness-110 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 ${sMeta.style}`}
+              >
+                {sMeta.label}
+              </button>
               {tags.map((tag) => (
                 <span
                   key={tag}
@@ -657,7 +713,12 @@ export const FeaturesView: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-semibold uppercase tracking-wider qs-muted">
-                    Requirements ({selected.requirements.length})
+                    Requirements ({selected.requirements.length}
+                    {(() => {
+                      const doneCount = selected.requirements.filter((r) => r.status === 'done').length;
+                      return doneCount > 0 ? ` · ${doneCount} done` : '';
+                    })()}
+                    )
                   </h3>
                   <p className="text-[11px] qs-muted">
                     Select a requirement to edit details, tags &amp; links in the side panel.
@@ -787,6 +848,32 @@ export const FeaturesView: React.FC = () => {
               >
                 <X className="w-3.5 h-3.5" />
               </button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 min-w-0">
+            <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted block">
+              Status
+            </span>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Requirement status">
+              {REQ_STATUS_ORDER.map((s) => {
+                const active = (selectedReq.status ?? 'open') === s;
+                return (
+                  <button
+                    key={s}
+                    type="button"
+                    data-req-inspector-status={s}
+                    onClick={() => setRequirementStatus(selectedReq.id, s)}
+                    className={`px-2.5 py-1 rounded border text-xs font-medium cursor-pointer transition-colors ${
+                      active
+                        ? REQ_STATUS_META[s].style
+                        : 'qs-border-subtle qs-muted hover:bg-slate-500/10'
+                    }`}
+                  >
+                    {REQ_STATUS_META[s].label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

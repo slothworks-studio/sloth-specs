@@ -25,8 +25,10 @@
 - **Testing:** `vitest` (unit tests for core state, traceability engine, Mermaid generator, SVG wireframe renderer, and Markdown/ZIP exporters) + Playwright (or headless Chromium) for E2E verification
 - **Build Targets:**
   - `npm run dev` — local dev server (`8120` dev, `8121` PWA preview, configured in `vite.base.ts`).
+  - `npm run build:cli` — Node 22 ESM CLI bundle (`dist-cli/sloth-specs.mjs`) exposing `validate`, `sync`, and `schema`.
+  - `npm run generate:schema` — emits Draft 2020-12 JSON Schemas to `public/schema/v4.json` and `public/schema/work-queue-v1.json`.
   - `npm run build:singlefile` — Vite build with `vite-plugin-singlefile` producing a single portable `dist-singlefile/sloth-specs.html` that works when opened directly via `file://` or hosted anywhere with zero external network requests.
-  - `npm run build:pwa` — Standard Vite build with `vite-plugin-pwa` producing `dist/` with Web App Manifest, icons, and offline Service Worker.
+  - `npm run build:pwa` — Standard Vite build with `vite-plugin-pwa` producing `dist/` with Web App Manifest, icons, hosted `/schema/*`, and offline Service Worker.
   - `npm run typecheck` — `tsc --noEmit`
   - `npm test` — `vitest run`
 
@@ -125,9 +127,12 @@ export interface RoleDef {
   outOfScope?: string;         // what they cannot do
 }
 
+export type RequirementStatus = 'open' | 'done' | 'deferred';
+
 export interface RequirementDef {
   id: string;                  // 'REQ-01.1'
   text: string;                // supports inline @ID chips
+  status?: RequirementStatus;  // defaults to 'open'
   schemaIds: string[];
   resourceRefs: string[];      // 'RES-01' or 'RES-01.fnName'
   roleIds: string[];
@@ -315,7 +320,7 @@ export interface ProjectOverview {
 }
 
 export interface SlothSpecsProject {
-  schemaVersion: 2;            // CURRENT_SCHEMA_VERSION (v1 projects auto-migrate on open/import)
+  schemaVersion: 4;            // CURRENT_SCHEMA_VERSION (v1–v3 projects auto-migrate on open/import)
   id: string;
   name: string;
   slug: string;
@@ -378,10 +383,18 @@ export interface SlothSpecsProject {
   - One-time **Eject** flow removing `docs/sloth-specs.json` and Sloth Specs agent rules while keeping all docs, scripts, pages, wireframes, assets, and custom `AGENTS.md` content.
   - Export Studio interactive rendered **Wiki Preview** (`Preview` / `Raw` toggle, internal link navigation, inline SVGs/images, anchor scrolling, Back/Forward/Home history, and grouped sidebar filter).
 
-- **Work Queue (browser-local only, zero Git footprint):**
+- **Work Queue (IndexedDB + optional local gitignored `.sloth-specs/work-queue.json`):**
   - Stored in a dedicated `workItems` IndexedDB object store (`sloth-specs-db` v3, with `localStorage` fallback) — never written into `docs/sloth-specs.json` or exported into `docs/*.md`.
-  - Kind-neutral `WorkItem` (`WI-XX`): `kind` (`'bug' | 'change' | 'draft'`), `status` (`'open' | 'queued' | 'in_progress' | 'done'`), `title`, `description` (Markdown + `@ID`), `linkedIds`, optional `expectedBehavior` and `resolutionNote`.
-  - Includes a deterministic 4-mode Prompt Generator (`fix_bugs`, `spec_and_audit`, `spec_audit_and_build`, `formalize_drafts`) resolving full context snippets, deep links, Non-Negotiables, ADRs, and documented scripts.
+  - When a local repo folder is linked and the queue is non-empty (or `.sloth-specs/work-queue.json` already exists), Sloth Specs auto-appends `.sloth-specs/` to `.gitignore` and two-way syncs `WI-XX` items so local coding agents can read and update `status` / `resolutionNote` without polluting Git.
+  - Kind-neutral `WorkItem` (`WI-XX`): `kind` (`'bug' | 'change' | 'draft'`), `status` (`'open' | 'queued' | 'in_progress' | 'done'`), `title`, `description` (Markdown + `@ID`), `linkedIds`, optional `expectedBehavior` and `resolutionNote`, plus deep links (`#p=<slug>&id=WI-XX`).
+  - Includes a deterministic 4-mode Prompt Generator (`fix_bugs`, `spec_and_audit`, `spec_audit_and_build`, `formalize_drafts`) resolving full context snippets, deep links, Non-Negotiables, ADRs, **Design Rules (`RULE-XX`)**, and documented scripts.
+
+- **Schema v4 additions:**
+  - `RequirementDef.status?: 'open' | 'done' | 'deferred'` — defaults to `'open'`; flip to `'done'` when verified so `docs/features/FEAT-XX-*.md` renders `- [x]`, or `'deferred'` to suppress false-positive `unbacked_feature_or_req` audit warnings.
+  - `DesignAsset.assetPath?: string` — canonical `docs/sloth-specs.json` omits inline base64 `dataUrl` blobs and stores `assetPath: "docs/assets/AST-XX-..."` instead; folder sync re-hydrates bytes from `docs/assets/*` automatically, while standalone `.slothspecs.json` backups retain inline `dataUrl`.
+  - Hosted Draft 2020-12 JSON Schemas served at `/schema/v4.json` and `/schema/work-queue-v1.json` (with `Access-Control-Allow-Origin: *` and `max-age=0, must-revalidate`), referenced via `"$schema"` in generated JSON files.
+  - Compact **Canonical JSON Edit Checklist** inside managed `AGENTS.md` markers.
+  - Local CLI (`dist-cli/sloth-specs.mjs` / `bin.sloth-specs`): `validate [path] [--strict] [--json]`, `sync [dir] [--strict] [--dry-run] [--json]`, and `schema [--work-queue] [--out <file>]`.
 
 ### Screen Details
 1. **Schema Designer:**
@@ -483,7 +496,7 @@ export interface SlothSpecsProject {
 ### Automated Health Audit Rules
 1. **Broken Reference (`error`):** Any structured link or inline `@ID` pointing to a non-existent/deleted ID.
 2. **Orphan Schema (`warning`):** A `SCH-XX` not referenced by any other Schema, Resource Function, Feature, Requirement, Shell Area, or Component Block.
-3. **Unbacked Feature / Requirement (`warning`):** A Feature or Requirement linked to zero UI Components AND zero Resources/Functions.
+3. **Unbacked Feature / Requirement (`warning`):** A non-deferred Feature or Requirement linked to zero UI Components AND zero Resources/Functions (`status: 'deferred'` skips individual requirements and all-deferred parent features).
 4. **Unmounted Component (`warning`):** A `CMP-XX` that is neither a Shell Area default nor targeted by any Component click-through action or Shell Nav Rule.
 5. **Unpackaged Entity (`warning`):** A Feature, Shell, Component, or Resource not assigned to any Deployable Module (`MOD-XX`).
 6. **Unused Role (`warning`):** A `ROLE-XX` not linked to any Feature, Requirement, Shell, Nav Rule, or Module.

@@ -1,5 +1,11 @@
 import JSZip from 'jszip';
-import type { BlockAction, SlothSpecsProject, ShellDef, ComponentDef } from '../model/types';
+import {
+  CURRENT_SCHEMA_VERSION,
+  type BlockAction,
+  type SlothSpecsProject,
+  type ShellDef,
+  type ComponentDef,
+} from '../model/types';
 import { formatFunctionSignature, formatTypeRef, slugify } from '../model/ids';
 import { GRID_DIMS } from '../model/grid';
 import {
@@ -271,6 +277,15 @@ export function buildAgentsMd(
           `- **Always deep-link IDs in conversation:** When discussing requirements, rules, schemas, scripts, or ADRs — especially when flagging a contradiction or asking for a decision — format IDs as clickable links using \`${baseUrl}/#p=${project.slug || 'project'}&id=<ID>\` (e.g., [\`${exampleReq}\`](${exampleLink})).`,
           '- **Keep scripts up to date:** Whenever you add or modify helper scripts, build commands, CI jobs, or deploy commands, update the `scripts` array in `docs/sloth-specs.json` (`SCR-XX`, free-text `usage`).',
           '- **Do not edit outside the `sloth-specs` markers** when updating generated sections; custom project rules outside the markers are preserved.',
+          '',
+          '### Canonical JSON Edit Checklist',
+          '- **Monotonic counters:** Keep `counters.<PREFIX>` ≥ the highest ID number (zero-padded feature keys: `"REQ:05"` for `FEAT-05`; `"AREA"` for shell areas). Never reuse deleted IDs.',
+          '- **Requirement `status`:** Set `"open" | "done" | "deferred"` on each `REQ-XX.Y`. Flip to `"done"` when verified so `docs/features/*.md` renders `- [x]`; use `"deferred"` for out-of-scope future items to suppress unlinked audit warnings.',
+          '- **Zero-warning traceability:** Add new `FEAT-XX` IDs to both owning `MOD-XX.featureIds` and `SHL-XX.featureIds` (plus `shellIds`/`componentIds`/`resourceIds` on modules); link non-deferred `REQ-XX.Y` to a `CMP-XX` or `RES-XX[.fn]`; mount every `CMP-XX` in a shell area, nav rule, slot, or click-through action.',
+          '- **Externalized assets:** Store images/SVGs under `docs/assets/` and reference them with `assetPath: "docs/assets/AST-XX-..."` in `docs/sloth-specs.json` — do not inline base64 `dataUrl` blobs.',
+          '- **Timestamps:** Format `updatedAt` as ISO-8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`).',
+          '- **Local work queue:** If `.sloth-specs/work-queue.json` exists (gitignored), update `WI-XX` `status` and `resolutionNote` directly there; never commit `.sloth-specs/`.',
+          '- **Validate & sync locally:** Run `sloth-specs validate` to check schema, counters, asset paths, and the 7-rule Health Audit, or `sloth-specs sync` to validate and regenerate `docs/*.md`, SVGs, and fenced `AGENTS.md`.',
           '',
         ]),
     '## Execution Guidelines',
@@ -825,7 +840,13 @@ function buildFeatureMd(project: SlothSpecsProject, featId: string): string {
       ...r.roleIds.map((id) => `[\`${id}\`](../roles.md#${id.toLowerCase()})`),
       ...r.componentIds.map((id) => `[\`${id}\`](../ui-ux.md#${id.toLowerCase()})`),
     ];
-    return `- **${r.id}:** ${resolveMentionsToWikiLinks(r.text, project, true)}${tags.length > 0 ? ` — _(${tags.join(', ')})_` : ''}`;
+    const statusNote =
+      r.status === 'done'
+        ? ' *(done)*'
+        : r.status === 'deferred'
+          ? ' *(deferred)*'
+          : '';
+    return `- **${r.id}:** ${resolveMentionsToWikiLinks(r.text, project, true)}${statusNote}${tags.length > 0 ? ` — _(${tags.join(', ')})_` : ''}`;
   };
 
   let reqSection: string;
@@ -848,7 +869,13 @@ function buildFeatureMd(project: SlothSpecsProject, featId: string): string {
 
   const acceptance =
     feat.requirements.length > 0
-      ? feat.requirements.map((r) => `- [ ] \`${r.id}\` implemented and verified.`).join('\n')
+      ? feat.requirements
+          .map((r) => {
+            if (r.status === 'done') return `- [x] \`${r.id}\` implemented and verified.`;
+            if (r.status === 'deferred') return `- [ ] \`${r.id}\` _(deferred — out of current build scope)_.`;
+            return `- [ ] \`${r.id}\` implemented and verified.`;
+          })
+          .join('\n')
       : `- [ ] \`${feat.id}\` implemented and verified.`;
 
   return [
@@ -1002,6 +1029,41 @@ function buildTraceabilityMd(project: SlothSpecsProject): string {
   ].join('\n');
 }
 
+/**
+ * Serializes the canonical repo-tracked `docs/sloth-specs.json` representation:
+ * adds `$schema` and externalizes design-system asset payloads to `assetPath`
+ * (omitting inline `dataUrl` blobs). Standalone `.slothspecs.json` backups keep
+ * full inline `dataUrl` payloads so they stay self-contained.
+ */
+export function serializeCanonicalProjectJson(
+  project: SlothSpecsProject,
+  options?: { baseUrl?: string },
+): string {
+  const baseUrl = normalizeSpecAppUrl(options?.baseUrl ?? project.specAppUrl);
+  const { designSystem, ...rest } = project;
+  const canonicalDesignSystem = designSystem
+    ? {
+        ...designSystem,
+        assets: designSystem.assets.map((asset) => {
+          const { dataUrl: _dataUrl, ...assetMeta } = asset;
+          void _dataUrl;
+          return {
+            ...assetMeta,
+            assetPath: asset.assetPath?.trim() || `docs/assets/${assetExportFilename(asset)}`,
+          };
+        }),
+      }
+    : undefined;
+
+  const canonical: Record<string, unknown> = {
+    $schema: `${baseUrl}/schema/v${CURRENT_SCHEMA_VERSION}.json`,
+    ...rest,
+    ...(canonicalDesignSystem ? { designSystem: canonicalDesignSystem } : {}),
+  };
+
+  return `${JSON.stringify(canonical, null, 2)}\n`;
+}
+
 export function generateWikiFiles(
   project: SlothSpecsProject,
   options?: WikiExportOptions,
@@ -1081,8 +1143,9 @@ export function generateWikiFiles(
     kind: 'svg',
   });
 
-  // Design system reference assets
+  // Design system reference assets (only emit payload files when dataUrl is hydrated)
   for (const asset of project.designSystem?.assets ?? []) {
+    if (!asset.dataUrl) continue;
     const fname = assetExportFilename(asset);
     if (asset.mimeType === 'image/svg+xml' || fname.endsWith('.svg')) {
       const svgText = new TextDecoder().decode(dataUrlToBytes(asset.dataUrl));
@@ -1110,7 +1173,7 @@ export function generateWikiFiles(
   if (includeCanonicalJson) {
     files.push({
       path: 'docs/sloth-specs.json',
-      content: `${JSON.stringify(project, null, 2)}\n`,
+      content: serializeCanonicalProjectJson(project, { baseUrl }),
       kind: 'json',
     });
   }

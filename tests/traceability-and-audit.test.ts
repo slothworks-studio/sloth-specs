@@ -337,4 +337,42 @@ describe('All 7 automated Health Audit rules', () => {
     expect((index.incoming.get('AST-01') ?? []).some((e) => e.fromId === 'SHL-01')).toBe(true);
     expect((index.incoming.get('CMP-01') ?? []).some((e) => e.fromId === 'RULE-01')).toBe(true);
   });
+
+  it('suppresses unbacked_feature_or_req warnings for deferred requirements and all-deferred features', () => {
+    const sample = createSampleProject();
+    const feat3 = sample.features.find((f) => f.id === 'FEAT-03')!;
+    const req33 = feat3.requirements.find((r) => r.id === 'REQ-03.3')!;
+    req33.status = 'deferred';
+    const afterDefer = buildTraceabilityIndex(sample);
+    expect(afterDefer.audit.some((a) => a.entityId === 'REQ-03.3')).toBe(false);
+
+    // Status 'done' still participates in unbacked warning checks
+    req33.status = 'done';
+    const afterDone = buildTraceabilityIndex(sample);
+    expect(afterDone.audit.some((a) => a.rule === 'unbacked_feature_or_req' && a.entityId === 'REQ-03.3')).toBe(true);
+
+    // All-deferred feature suppresses the feature-level unbacked warning too
+    const p = createBlankProject('DeferredFeature');
+    p.features.push({
+      id: 'FEAT-01',
+      title: 'Later',
+      description: '',
+      priority: 'nice',
+      roleIds: [],
+      schemaIds: [],
+      resourceRefs: [],
+      requirements: [
+        {
+          id: 'REQ-01.1',
+          text: 'Future item',
+          status: 'deferred',
+          schemaIds: [],
+          resourceRefs: [],
+          roleIds: [],
+          componentIds: [],
+        },
+      ],
+    });
+    expect(buildTraceabilityIndex(p).audit.some((a) => a.rule === 'unbacked_feature_or_req')).toBe(false);
+  });
 });

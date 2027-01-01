@@ -151,19 +151,42 @@ async function runSmokeChecks() {
   if (!swCache.includes('max-age=0')) throw new Error(`Expected max-age=0 on /sw.js, got "${swCache}"`);
   console.log(`  OK: ${SITE_URL}/sw.js -> 200 (${swCache})`);
 
-  // 5) Single-file download + exact byte size match
+  // 5) Hosted JSON Schema
+  const schemaRes = await fetch(`${SITE_URL}/schema/v4.json`);
+  const schemaCache = schemaRes.headers.get('cache-control') ?? '';
+  if (schemaRes.status !== 200) throw new Error(`Expected 200 for /schema/v4.json, got ${schemaRes.status}`);
+  if (!schemaCache.includes('max-age=0')) throw new Error(`Expected max-age=0 on schema, got "${schemaCache}"`);
+  const schemaJson = await schemaRes.json();
+  if (schemaJson.title !== 'SlothSpecsProject') {
+    throw new Error(`Schema title mismatch: ${schemaJson.title}`);
+  }
+  console.log(`  OK: ${SITE_URL}/schema/v4.json -> 200 (${schemaJson.title})`);
+
+  // 6) Single-file download + exact byte size match (with brief retry for edge propagation)
   const localDownload = path.join(ROOT, 'dist', 'downloads', 'sloth-specs.html');
   const localSize = fs.statSync(localDownload).size;
-  const dlRes = await fetch(`${SITE_URL}/downloads/sloth-specs.html`);
-  const dlDisp = dlRes.headers.get('content-disposition') ?? '';
-  const dlCache = dlRes.headers.get('cache-control') ?? '';
-  const dlBytes = new Uint8Array(await dlRes.arrayBuffer());
-  if (dlRes.status !== 200) throw new Error(`Expected 200 for /downloads/sloth-specs.html, got ${dlRes.status}`);
-  if (!dlDisp.toLowerCase().includes('attachment')) throw new Error(`Expected attachment header on download, got "${dlDisp}"`);
-  if (!dlCache.includes('max-age=0')) throw new Error(`Expected max-age=0 on download, got "${dlCache}"`);
-  if (dlBytes.byteLength !== localSize) {
-    throw new Error(`Download byte mismatch: live=${dlBytes.byteLength}, local=${localSize}`);
+  let dlBytes = new Uint8Array(0);
+  let lastErr = '';
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const dlRes = await fetch(`${SITE_URL}/downloads/sloth-specs.html`);
+    const dlDisp = dlRes.headers.get('content-disposition') ?? '';
+    const dlCache = dlRes.headers.get('cache-control') ?? '';
+    dlBytes = new Uint8Array(await dlRes.arrayBuffer());
+    if (dlRes.status !== 200) {
+      lastErr = `Expected 200 for /downloads/sloth-specs.html, got ${dlRes.status}`;
+    } else if (!dlDisp.toLowerCase().includes('attachment')) {
+      lastErr = `Expected attachment header on download, got "${dlDisp}"`;
+    } else if (!dlCache.includes('max-age=0')) {
+      lastErr = `Expected max-age=0 on download, got "${dlCache}"`;
+    } else if (dlBytes.byteLength !== localSize) {
+      lastErr = `Download byte mismatch: live=${dlBytes.byteLength}, local=${localSize}`;
+    } else {
+      lastErr = '';
+      break;
+    }
+    if (attempt < 3) await new Promise((r) => setTimeout(r, 1500));
   }
+  if (lastErr) throw new Error(lastErr);
   console.log(`  OK: ${SITE_URL}/downloads/sloth-specs.html -> 200 (${dlBytes.byteLength} bytes, attachment)`);
 }
 

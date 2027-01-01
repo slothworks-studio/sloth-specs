@@ -90,10 +90,11 @@ Every item receives a permanent, monotonically increasing ID that never changes 
 - Free-form cheat sheet of project scripts, dev servers, tests, CI, and deployment commands — intentionally **no dropdowns or enums** for usage.
 - Includes a prominent monospace command bar with a 1-click **Copy** button, optional parameters/flags, Markdown notes (`@ID`-enabled), search filter, and drag-and-drop reorder. Exports to `docs/scripts.md` and summarizes in `AGENTS.md`.
 
-### Queue (Work Queue — Browser-Local Only)
-- Lightweight scratchpad for **Bugs**, **Changes**, and rough **Drafts** (`WI-XX`) stored solely in your browser's `IndexedDB` (`workItems` store) — **never touches `docs/sloth-specs.json` or Git**.
-- Tag affected requirements (`REQ-XX.Y`), features, schemas, rules, or ADRs via `@ID` mentions or the link picker, reorder via drag handles, and click the status pill to cycle **`Open` → `Queued` → `In Progress` → `Done`**.
-- Select one item or a batch and click **Generate Prompt** to build a paste-ready agent prompt in any of 4 modes (**Fix Bugs**, **Spec & Audit First**, **Spec, Audit & Build**, **Formalize Drafts**) with resolved spec context, deep links, Non-Negotiables, and documented scripts. Optional local JSON export/import buttons back up your queue across devices.
+### Queue (Work Queue — Browser-Local + Optional Gitignored Folder Sync)
+- Lightweight scratchpad for **Bugs**, **Changes**, and rough **Drafts** (`WI-XX`) stored in your browser's `IndexedDB` (`workItems` store) — **never touches `docs/sloth-specs.json` or Git**.
+- When a local repo folder is connected and you have queue items, Sloth Specs also syncs them to a gitignored **`.sloth-specs/work-queue.json`** file (auto-adding `.sloth-specs/` to `.gitignore`) so local coding agents can read and update `status` and `resolutionNote` without committing scratchpad items.
+- Tag affected requirements (`REQ-XX.Y`), features, schemas, rules, or ADRs via `@ID` mentions or the link picker, copy **`WI-XX` deep links**, reorder via drag handles, and click the status pill to cycle **`Open` → `Queued` → `In Progress` → `Done`**.
+- Select one item or a batch and click **Generate Prompt** to build a paste-ready agent prompt in any of 4 modes (**Fix Bugs**, **Spec & Audit First**, **Spec, Audit & Build**, **Formalize Drafts**) with resolved spec context, deep links, Non-Negotiables, **Design Rules (`RULE-XX`)**, ADRs, and documented scripts. Optional local JSON export/import buttons back up your queue across devices.
 
 ### System Graph
 - Interactive pan, zoom, drag, and auto-layout graph showing how entities connect across the whole system.
@@ -116,6 +117,7 @@ Every item receives a permanent, monotonically increasing ID that never changes 
 ### Features & Requirements
 - **3-pane layout:** Features list (left) · Selected Feature & Requirements list (center) · Requirement Details Inspector (right).
 - **Quick priority cycling:** New features and sub-features default to **Must** priority. Click any feature's **Must** / **Should** / **Nice** pill in the left list to cycle its priority directly (`Must` → `Should` → `Nice` → `Must`), or use the priority dropdown in the feature header.
+- **Requirement status cycling:** Every requirement tracks `status` (`open | done | deferred`). Click the status pill on any requirement row to cycle **`Open` → `Done` → `Deferred`**, or pick directly in the inspector. Marking a requirement **Done** renders `- [x]` automatically in `docs/features/FEAT-XX-*.md`; marking it **Deferred** suppresses unlinked audit warnings for future enhancements.
 - **1-level Sub-Features:** Assign an optional `Parent Feature` (or click **Add Sub-Feature**) to nest sub-features one level deep (`↳`).
 - **Tags / Virtual Groups:** Add lightweight tags to requirements, filter with tag chips, or enable **Group by Tag** to organize large requirement sets. Grouped tags also export as `### <Tag>` headings in Markdown.
 
@@ -158,10 +160,11 @@ Generates 100% client-side exports with **interactive rendered Preview mode** by
 - **Navigate the full doc set:** Click links inside rendered `AGENTS.md` or any `docs/*.md` page to jump between docs, view inline wireframe/graph SVGs and assets, scroll to `#anchor` sections, and use **Back / Forward / Home** buttons plus the grouped sidebar filter.
 - **Deep-Link Base URL:** Customize the base URL (default `https://specs.slothworks.studio`) embedded in `AGENTS.md` deep-link instructions if you self-host.
 - **Optional Repo Folder Sync (Chromium):** Click **Link Repo Folder** in the Top Bar or Export Studio to bind a project directly to a local Git repository folder:
-  - Writes canonical `docs/sloth-specs.json` alongside generated `docs/**` files and merges only inside `<!-- sloth-specs:start --> ... <!-- sloth-specs:end -->` in `AGENTS.md` (preserving your custom repo rules outside the markers).
+  - Writes canonical `docs/sloth-specs.json` (with `"$schema": ".../schema/v4.json"` and externalized `assetPath` references — no inline base64 blobs) alongside generated `docs/**` files and merges only inside `<!-- sloth-specs:start --> ... <!-- sloth-specs:end -->` in `AGENTS.md` (including a compact **Canonical JSON Edit Checklist** while preserving your custom repo rules outside the markers).
   - Diff-only writes avoid unnecessary `git diff` churn and prune stale renamed files inside `docs/features/`, `docs/pages/`, and `docs/wireframes/`.
-  - Auto-detects edits made by local agents (or after `git pull`), self-heals lagging `counters`, reloads into the app, and refreshes changed docs/graphs automatically.
-- **Eject Sloth Specs:** One-time confirmation dialog (folder mode or standalone ZIP mode) that removes `docs/sloth-specs.json`, strips Sloth Specs markers/JSON/deep-link rules from `AGENTS.md`, and preserves all features, requirements, scripts, pages, wireframes, assets, and custom `AGENTS.md` rules.
+  - Auto-detects edits made by local agents (or after `git pull`), re-hydrates assets from `docs/assets/`, self-heals lagging `counters`, reloads into the app, refreshes changed docs/graphs automatically, and syncs local `.sloth-specs/work-queue.json` (gitignored).
+- **Local CLI (`sloth-specs validate` / `sync` / `schema`):** Build with `npm run build:cli` (output `dist-cli/sloth-specs.mjs`) so coding agents can validate `docs/sloth-specs.json`, counters, asset paths, and the 7-rule Health Audit right in the terminal (`--strict` fails on warnings, `--dry-run` previews `sync` diffs).
+- **Eject Sloth Specs:** One-time confirmation dialog (folder mode or standalone ZIP mode) that removes `docs/sloth-specs.json` (and local `.sloth-specs/work-queue.json` if present), strips Sloth Specs markers/JSON/checklist/deep-link rules from `AGENTS.md`, and preserves all features, requirements, scripts, pages, wireframes, assets, and custom `AGENTS.md` rules.
 - **Wiki ZIP Bundle (`<slug>-specs.zip`):**
   - `AGENTS.md` (entry point for AI coding agents, fenced with managed markers)
   - `docs/sloth-specs.json` (canonical editable JSON spec; omitted when ejected)

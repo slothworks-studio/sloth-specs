@@ -120,6 +120,30 @@ export function dataUrlToBytes(dataUrl: string): Uint8Array {
   return new TextEncoder().encode(decoded);
 }
 
+/**
+ * Encodes raw bytes back into a `data:` URL (UTF-8 URI-encoded for SVG, base64 for binary rasters).
+ * Works identically in Node and browser environments.
+ */
+export function bytesToDataUrl(bytes: Uint8Array, mimeType: string): string {
+  const mime = (mimeType || 'application/octet-stream').trim();
+  if (mime.toLowerCase().includes('svg')) {
+    const text = new TextDecoder().decode(bytes);
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
+  }
+  let base64: string;
+  if (typeof btoa === 'function') {
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    base64 = btoa(binary);
+  } else {
+    base64 = Buffer.from(bytes).toString('base64');
+  }
+  return `data:${mime};base64,${base64}`;
+}
+
 export interface ProcessedAsset {
   title: string;
   filename: string;

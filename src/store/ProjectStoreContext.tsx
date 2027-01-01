@@ -33,13 +33,17 @@ import {
 } from './storage';
 import {
   ejectSlothSpecsFromFolder,
+  LOCAL_WORK_QUEUE_PATH,
   pickProjectFolder,
   queryFolderPermission,
   readProjectFromFolder,
+  readWorkQueueFromFolder,
   requestFolderPermission,
   syncProjectToFolder,
+  syncWorkQueueToFolder,
   type DirHandleLike,
 } from './folderSync';
+import { serializeCanonicalProjectJson } from '../engine/exporters';
 import { buildTraceabilityIndex } from '../engine/traceability';
 import type { TraceabilityIndex } from '../engine/traceabilityTypes';
 
@@ -220,11 +224,18 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  // Browser-local Work Queue state (never written to docs/sloth-specs.json)
+  // Work Queue state (IndexedDB + optional local gitignored .sloth-specs/work-queue.json)
   const [workItems, setWorkItems] = useState<WorkItem[]>([]);
   const [workItemCounter, setWorkItemCounter] = useState(0);
   const workItemCounterRef = useRef(0);
+  const workItemsRef = useRef<WorkItem[]>([]);
   const workSaveTimerRef = useRef<number | null>(null);
+  const workFolderSyncTimerRef = useRef<number | null>(null);
+  const workQueueMetaRef = useRef<{ lastWrittenJson: string; lastModified: number }>({
+    lastWrittenJson: '',
+    lastModified: 0,
+  });
+  workItemsRef.current = workItems;
 
   // Folder sync state
   const [folderStatus, setFolderStatus] = useState<FolderSyncStatus>('unlinked');
@@ -303,6 +314,11 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
     if (id.startsWith('SCR-')) {
       setSelectedIds((prev) => ({ ...prev, highlightEntityId: id }));
       setActiveNav('scripts');
+      return;
+    }
+    if (id.startsWith('WI-')) {
+      setSelectedIds((prev) => ({ ...prev, highlightEntityId: id }));
+      setActiveNav('queue');
       return;
     }
     if (id.startsWith('SCH-')) {
@@ -441,6 +457,10 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }
 
       if (targetProject && entityId) {
+        if (entityId.startsWith('WI-')) {
+          jumpToEntity(entityId);
+          return true;
+        }
         const idx = buildTraceabilityIndex(targetProject);
         if (!idx.entityMap.has(entityId) && entityId !== 'OVERVIEW') {
           pushToast(`Deep link entity "${entityId}" not found in "${targetProject.name}".`, 'warning');
@@ -491,6 +511,39 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
       if (isCheckingFolderRef.current) return;
       isCheckingFolderRef.current = true;
       try {
+        // Also check gitignored .sloth-specs/work-queue.json for local agent updates
+        const wqRead = await readWorkQueueFromFolder(handle);
+        if (activeIdRef.current !== projectId) return;
+        let reloadedQueue = false;
+        if (wqRead.ok && wqRead.exists) {
+          const wqMeta = workQueueMetaRef.current;
+          if (wqRead.rawText !== wqMeta.lastWrittenJson) {
+            const localCore = JSON.stringify({
+              counter: workItemCounterRef.current,
+              items: workItemsRef.current,
+            });
+            const diskCore = JSON.stringify({
+              counter: wqRead.counter,
+              items: wqRead.items,
+            });
+            workQueueMetaRef.current = {
+              lastWrittenJson: wqRead.rawText,
+              lastModified: wqRead.lastModified,
+            };
+            if (localCore !== diskCore) {
+              workItemCounterRef.current = wqRead.counter;
+              setWorkItemCounter(wqRead.counter);
+              setWorkItems(wqRead.items);
+              saveWorkItems({ projectId, counter: wqRead.counter, items: wqRead.items }).catch(() => {});
+              reloadedQueue = true;
+              pushToast(
+                `Reloaded Work Queue updates from ${handle.name}/${LOCAL_WORK_QUEUE_PATH}`,
+                'info',
+              );
+            }
+          }
+        }
+
         const readRes = await readProjectFromFolder(handle);
         if (activeIdRef.current !== projectId) return;
         if (!readRes.ok) {
@@ -500,7 +553,9 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
           return;
         }
         if (!readRes.exists) {
-          if (forceToastIfClean) pushToast(`No docs/sloth-specs.json found in ${handle.name}.`, 'warning');
+          if (forceToastIfClean && !reloadedQueue) {
+            pushToast(`No docs/sloth-specs.json found in ${handle.name}.`, 'warning');
+          }
           return;
         }
 
@@ -509,28 +564,28 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
           readRes.rawText === meta.lastWrittenJson ||
           (meta.lastModified > 0 && readRes.lastModified <= meta.lastModified && readRes.rawText === meta.lastWrittenJson)
         ) {
-          if (forceToastIfClean) pushToast(`${handle.name} has no new changes on disk.`, 'info');
+          if (forceToastIfClean && !reloadedQueue) pushToast(`${handle.name} has no new changes on disk.`, 'info');
           return;
         }
 
-        // Avoid false "Reloaded updates" toast on clean reconnect when disk matches memory
+        // Compare canonical JSON (externalized assetPath, no dataUrl) so hydrated assets never cause reload loops
         const currentProj = projectsRef.current.find((p) => p.id === projectId);
         if (
           currentProj &&
-          JSON.stringify({ ...currentProj, id: '' }) ===
-            JSON.stringify({ ...readRes.project, id: '' })
+          serializeCanonicalProjectJson({ ...currentProj, id: '' }) ===
+            serializeCanonicalProjectJson({ ...readRes.project, id: '' })
         ) {
           folderMetaRef.current = {
             lastWrittenJson: readRes.rawText,
             lastModified: readRes.lastModified,
           };
-          if (forceToastIfClean) pushToast(`${handle.name} is already up to date.`, 'info');
+          if (forceToastIfClean && !reloadedQueue) pushToast(`${handle.name} is already up to date.`, 'info');
           return;
         }
 
         // First read after linking/reconnecting when we didn't write yet
         if (!meta.lastWrittenJson && readRes.lastModified === meta.lastModified) {
-          if (forceToastIfClean) pushToast(`${handle.name} is already up to date.`, 'info');
+          if (forceToastIfClean && !reloadedQueue) pushToast(`${handle.name} is already up to date.`, 'info');
           return;
         }
 
@@ -1046,6 +1101,10 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
         window.clearTimeout(workSaveTimerRef.current);
         workSaveTimerRef.current = null;
       }
+      if (id === activeId && workFolderSyncTimerRef.current !== null) {
+        window.clearTimeout(workFolderSyncTimerRef.current);
+        workFolderSyncTimerRef.current = null;
+      }
       deleteProjectById(id).catch(() => {});
       setProjects(remaining);
       setPast([]);
@@ -1056,6 +1115,7 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setFolderStatus('unlinked');
         setFolderName(null);
         setFolderConflict(null);
+        workQueueMetaRef.current = { lastWrittenJson: '', lastModified: 0 };
         setWorkItems([]);
         setWorkItemCounter(0);
         workItemCounterRef.current = 0;
@@ -1125,6 +1185,30 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setFolderName(handle.name);
       await saveFolderHandle(projectId, handle.name, handle);
       await writeProjectToLinkedFolder(handle, target, false);
+      const wqRead = await readWorkQueueFromFolder(handle);
+      if (wqRead.ok && wqRead.exists) {
+        workItemCounterRef.current = wqRead.counter;
+        setWorkItemCounter(wqRead.counter);
+        setWorkItems(wqRead.items);
+        workQueueMetaRef.current = {
+          lastWrittenJson: wqRead.rawText,
+          lastModified: wqRead.lastModified,
+        };
+        saveWorkItems({ projectId, counter: wqRead.counter, items: wqRead.items }).catch(() => {});
+      } else if (workItemsRef.current.length > 0) {
+        const wqRes = await syncWorkQueueToFolder(
+          handle,
+          target.slug,
+          { counter: workItemCounterRef.current, items: workItemsRef.current },
+          { baseUrl: target.specAppUrl, onlyIfExistsOrNonEmpty: true },
+        );
+        if (wqRes.jsonText) {
+          workQueueMetaRef.current = {
+            lastWrittenJson: wqRes.jsonText,
+            lastModified: wqRes.lastModified,
+          };
+        }
+      }
     },
     [writeProjectToLinkedFolder],
   );
@@ -1196,6 +1280,23 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
     };
     await saveFolderHandle(targetProject.id, picked.handle.name, picked.handle);
     await writeProjectToLinkedFolder(picked.handle, targetProject, true);
+    const wqRead = await readWorkQueueFromFolder(picked.handle);
+    if (wqRead.ok && wqRead.exists) {
+      workItemCounterRef.current = wqRead.counter;
+      setWorkItemCounter(wqRead.counter);
+      setWorkItems(wqRead.items);
+      workQueueMetaRef.current = {
+        lastWrittenJson: wqRead.rawText,
+        lastModified: wqRead.lastModified,
+      };
+      saveWorkItems({
+        projectId: targetProject.id,
+        counter: wqRead.counter,
+        items: wqRead.items,
+      }).catch(() => {});
+    } else {
+      workQueueMetaRef.current = { lastWrittenJson: '', lastModified: 0 };
+    }
     pushToast(`Opened "${targetProject.name}" from ${picked.handle.name}`, 'success');
   }, [pushToast, writeProjectToLinkedFolder]);
 
@@ -1303,8 +1404,13 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
       window.clearTimeout(folderSyncTimerRef.current);
       folderSyncTimerRef.current = null;
     }
+    if (workFolderSyncTimerRef.current !== null) {
+      window.clearTimeout(workFolderSyncTimerRef.current);
+      workFolderSyncTimerRef.current = null;
+    }
     pendingLocalSyncRef.current = false;
     folderHandleRef.current = null;
+    workQueueMetaRef.current = { lastWrittenJson: '', lastModified: 0 };
     await deleteFolderHandle(activeId);
     setFolderStatus('unlinked');
     setFolderName(null);
@@ -1329,8 +1435,13 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
         window.clearTimeout(folderSyncTimerRef.current);
         folderSyncTimerRef.current = null;
       }
+      if (workFolderSyncTimerRef.current !== null) {
+        window.clearTimeout(workFolderSyncTimerRef.current);
+        workFolderSyncTimerRef.current = null;
+      }
       pendingLocalSyncRef.current = false;
       folderHandleRef.current = null;
+      workQueueMetaRef.current = { lastWrittenJson: '', lastModified: 0 };
       await deleteFolderHandle(activeId);
       setFolderStatus('unlinked');
       setFolderName(null);
@@ -1388,6 +1499,32 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
     workSaveTimerRef.current = window.setTimeout(() => {
       saveWorkItems({ projectId, counter, items }).catch(() => {});
     }, 250);
+
+    const handle = folderHandleRef.current;
+    if (handle && folderStatusRef.current === 'linked') {
+      if (workFolderSyncTimerRef.current !== null) {
+        window.clearTimeout(workFolderSyncTimerRef.current);
+      }
+      workFolderSyncTimerRef.current = window.setTimeout(() => {
+        if (folderHandleRef.current !== handle || activeIdRef.current !== projectId) return;
+        const proj = projectsRef.current.find((p) => p.id === projectId);
+        void syncWorkQueueToFolder(
+          handle,
+          proj?.slug || 'project',
+          { counter, items },
+          { baseUrl: proj?.specAppUrl, onlyIfExistsOrNonEmpty: true },
+        )
+          .then((res) => {
+            if (res.jsonText) {
+              workQueueMetaRef.current = {
+                lastWrittenJson: res.jsonText,
+                lastModified: res.lastModified,
+              };
+            }
+          })
+          .catch(() => {});
+      }, FOLDER_AUTOSYNC_MS);
+    }
   }, []);
 
   const addWorkItem = useCallback(
@@ -1519,6 +1656,25 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setWorkItemCounter(record.counter);
       setWorkItems(record.items);
       saveWorkItems({ projectId: activeId, counter: record.counter, items: record.items }).catch(() => {});
+      const handle = folderHandleRef.current;
+      if (handle && folderStatusRef.current === 'linked') {
+        const proj = projectsRef.current.find((p) => p.id === activeId);
+        void syncWorkQueueToFolder(
+          handle,
+          proj?.slug || 'project',
+          record,
+          { baseUrl: proj?.specAppUrl, onlyIfExistsOrNonEmpty: true },
+        )
+          .then((res) => {
+            if (res.jsonText) {
+              workQueueMetaRef.current = {
+                lastWrittenJson: res.jsonText,
+                lastModified: res.lastModified,
+              };
+            }
+          })
+          .catch(() => {});
+      }
     },
     [activeId],
   );

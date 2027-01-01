@@ -13,16 +13,23 @@
     "url": "https://github.com/slothworks-studio/sloth-specs/issues"
   },
   "type": "module",
+  "bin": {
+    "sloth-specs": "./dist-cli/sloth-specs.mjs"
+  },
   "scripts": {
     "dev": "node scripts/ss.mjs dev",
     "preview": "node scripts/ss.mjs preview",
     "typecheck": "node scripts/ss.mjs typecheck",
     "test": "node scripts/ss.mjs test",
     "generate:icons": "node scripts/ss.mjs generate-icons",
+    "generate:schema": "node scripts/ss.mjs generate-schema",
     "build": "node scripts/ss.mjs build-deploy",
     "build:deploy": "node scripts/ss.mjs build-deploy",
+    "build:cli": "node scripts/ss.mjs build-cli",
     "build:singlefile": "node scripts/ss.mjs build-singlefile",
     "build:pwa": "node scripts/ss.mjs build-pwa",
+    "cli": "node dist-cli/sloth-specs.mjs",
+    "verify:cli": "node scripts/ss.mjs verify-cli",
     "verify:singlefile": "node scripts/ss.mjs verify-singlefile",
     "verify:pwa": "node scripts/ss.mjs verify-pwa",
     "verify:e2e": "node scripts/ss.mjs verify-e2e",

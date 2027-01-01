@@ -20,5 +20,9 @@
   Cache-Control: public, max-age=0, must-revalidate
   Content-Disposition: attachment; filename="sloth-specs.html"
 
+/schema/*
+  Cache-Control: public, max-age=0, must-revalidate
+  Access-Control-Allow-Origin: *
+
 /assets/*
   Cache-Control: public, max-age=31536000, immutable

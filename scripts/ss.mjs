@@ -82,6 +82,8 @@ function verifyPwa() {
     'favicon.svg',
     'pwa-192x192.png',
     'pwa-512x512.png',
+    'schema/v4.json',
+    'schema/work-queue-v1.json',
   ];
   for (const rel of required) {
     const full = path.join(outDir, rel);
@@ -106,7 +108,56 @@ function verifyPwa() {
   console.log(`OK: dist/ PWA bundle verified (manifest: ${manifest.name}, scope: ${manifest.scope}, ${manifest.icons.length} icons, sw.js + _headers present)`);
 }
 
+function buildCli() {
+  runNodeScript('node_modules/vite/bin/vite.js', ['build', '--config', 'vite.cli.config.ts']);
+  const cliPath = path.join(ROOT, 'dist-cli', 'sloth-specs.mjs');
+  if (!fs.existsSync(cliPath)) {
+    console.error(`FAIL: Missing built CLI at ${cliPath}`);
+    process.exit(1);
+  }
+  fs.chmodSync(cliPath, 0o755);
+  console.log(`OK: dist-cli/sloth-specs.mjs (${(fs.statSync(cliPath).size / 1024).toFixed(1)} KiB)`);
+}
+
+function generateSchema() {
+  const cliPath = path.join(ROOT, 'dist-cli', 'sloth-specs.mjs');
+  if (!fs.existsSync(cliPath)) {
+    buildCli();
+  }
+  const schemaOut = path.join(ROOT, 'public', 'schema', 'v4.json');
+  const wqOut = path.join(ROOT, 'public', 'schema', 'work-queue-v1.json');
+  run(process.execPath, [cliPath, 'schema', '--out', schemaOut]);
+  run(process.execPath, [cliPath, 'schema', '--work-queue', '--out', wqOut]);
+  console.log(`OK: Generated public/schema/v4.json & public/schema/work-queue-v1.json`);
+}
+
+function verifyCli() {
+  const cliPath = path.join(ROOT, 'dist-cli', 'sloth-specs.mjs');
+  if (!fs.existsSync(cliPath)) {
+    console.error(`FAIL: Missing ${cliPath}`);
+    process.exit(1);
+  }
+  const ver = spawnSync(process.execPath, [cliPath, '--version'], { cwd: ROOT, encoding: 'utf8' });
+  if (ver.status !== 0 || !ver.stdout.includes('schema v4')) {
+    console.error(`FAIL: CLI --version failed: ${ver.stdout} ${ver.stderr}`);
+    process.exit(1);
+  }
+  const sch = spawnSync(process.execPath, [cliPath, 'schema'], { cwd: ROOT, encoding: 'utf8' });
+  if (sch.status !== 0) {
+    console.error(`FAIL: CLI schema failed: ${sch.stderr}`);
+    process.exit(1);
+  }
+  const parsed = JSON.parse(sch.stdout);
+  if (parsed.title !== 'SlothSpecsProject') {
+    console.error(`FAIL: CLI schema title mismatch: ${parsed.title}`);
+    process.exit(1);
+  }
+  console.log(`OK: CLI verified (${ver.stdout.trim()})`);
+}
+
 function buildDeploy() {
+  buildCli();
+  generateSchema();
   runNodeScript('node_modules/vite/bin/vite.js', ['build', '--config', 'vite.singlefile.config.ts']);
   verifySinglefile();
   runNodeScript('node_modules/vite/bin/vite.js', ['build', '--config', 'vite.pwa.config.ts']);
@@ -120,6 +171,7 @@ function buildDeploy() {
     process.exit(1);
   }
   verifyPwa();
+  verifyCli();
   console.log(`OK: dist/downloads/sloth-specs.html (${(fs.statSync(destHtml).size / 1024 / 1024).toFixed(2)} MiB) copied`);
 }
 
@@ -139,11 +191,17 @@ switch (command) {
   case 'generate-icons':
     runNodeScript('scripts/generate-icons.mjs', extraArgs);
     break;
+  case 'generate-schema':
+    generateSchema();
+    break;
   case 'typecheck':
     runNodeScript('node_modules/typescript/bin/tsc', ['--noEmit', ...extraArgs]);
     break;
   case 'test':
     runNodeScript('node_modules/vitest/vitest.mjs', ['run', ...extraArgs]);
+    break;
+  case 'build-cli':
+    buildCli();
     break;
   case 'build-singlefile':
     runNodeScript('node_modules/vite/bin/vite.js', ['build', '--config', 'vite.singlefile.config.ts', ...extraArgs]);
@@ -153,6 +211,9 @@ switch (command) {
     break;
   case 'build-deploy':
     buildDeploy();
+    break;
+  case 'verify-cli':
+    verifyCli();
     break;
   case 'verify-singlefile':
     verifySinglefile();
@@ -176,7 +237,7 @@ switch (command) {
     break;
   default:
     console.error(
-      'Usage: node scripts/ss.mjs <install|generate-icons|typecheck|test|build-singlefile|build-pwa|build-deploy|verify-singlefile|verify-pwa|verify-e2e|verify-all|dev|preview> [args...]',
+      'Usage: node scripts/ss.mjs <install|generate-icons|generate-schema|typecheck|test|build-cli|build-singlefile|build-pwa|build-deploy|verify-cli|verify-singlefile|verify-pwa|verify-e2e|verify-all|dev|preview> [args...]',
     );
     process.exit(1);
 }

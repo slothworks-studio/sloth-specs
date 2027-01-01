@@ -422,12 +422,25 @@ async function main() {
         assert.ok(promptVal.includes('WI-01') && promptVal.includes('WI-02'), 'Expected both items in batch prompt');
         assert.ok(promptVal.includes('**REQ-01.2**') && promptVal.includes('**SCH-01 — CalcState**'), 'Expected resolved spec context');
         assert.ok(promptVal.includes('#p=rustcalc&id=REQ-01.2'), 'Expected deep link inside prompt');
+        assert.ok(promptVal.includes('#p=rustcalc&id=WI-01'), 'Expected WI-01 deep link inside prompt');
+        assert.ok(promptVal.includes('## Design Rules') && promptVal.includes('RULE-01'), 'Expected Design Rules inside prompt');
         await promptModal.locator('[data-prompt-mode="fix_bugs"]').click();
         assert.ok((await promptModal.getByLabel('Generated agent prompt').inputValue()).includes('Do **not** silently alter requirements'));
         await promptModal.getByTestId('copy-generated-prompt-btn').click();
         await promptModal.getByRole('button', { name: 'Copied', exact: true }).waitFor({ state: 'visible' });
         await promptModal.getByRole('button', { name: 'Close prompt preview' }).click();
         await promptModal.waitFor({ state: 'hidden' });
+
+        // WI-01 deep link opens Queue and opens WI-01 editor drawer
+        await page.locator('aside nav').getByRole('button', { name: /Overview/ }).click();
+        await page.evaluate(() => {
+          window.location.hash = '#p=rustcalc&id=WI-01';
+        });
+        await page.waitForTimeout(200);
+        await queueDrawer.waitFor({ state: 'visible' });
+        assert.equal(await queueDrawer.getByLabel('Work item title').inputValue(), 'Divide by zero leaves pending operator');
+        await queueDrawer.getByRole('button', { name: 'Close editor' }).click();
+        await queueDrawer.waitFor({ state: 'hidden' });
 
         // Fix Bugs defaults to marking copied items In Progress -> verify Hide Done / Clear Done cleanly
         await page.locator('[data-status-toggle="WI-01"]').click(); // Done
@@ -644,7 +657,7 @@ async function main() {
         await page.getByRole('button', { name: 'Modules Only' }).click();
         await assertNoOverlaps(page, 'Module Map');
 
-        // Health Audit -> REQ-03.3 -> Jump to fix -> Backlink to Module Map
+        // Health Audit -> REQ-03.3 -> Jump to fix -> cycle status Open -> Done -> Deferred -> verify warning clears -> restore Open
         await page.locator('aside nav').getByRole('button', { name: /Health/ }).click();
         await page.locator('[data-audit-entity="REQ-03.3"]').waitFor({ state: 'visible' });
         await assertNoOverlaps(page, 'Health');
@@ -653,13 +666,46 @@ async function main() {
         assert.equal(await page.getByLabel('Feature title').inputValue(), 'Calculation History Tape');
         await page.getByTestId('requirement-inspector').waitFor({ state: 'visible' });
         assert.ok((await page.getByTestId('requirement-inspector').innerText()).includes('REQ-03.3'));
+        const req33StatusBtn = page.locator('[data-req-status-toggle="REQ-03.3"]');
+        assert.equal((await req33StatusBtn.innerText()).trim(), 'Open');
+        await req33StatusBtn.click();
+        assert.equal((await req33StatusBtn.innerText()).trim(), 'Done');
+        await req33StatusBtn.click();
+        assert.equal((await req33StatusBtn.innerText()).trim(), 'Deferred');
+        await page.locator('aside nav').getByRole('button', { name: /Health/ }).click();
+        await page.waitForTimeout(120);
+        assert.equal(await page.locator('[data-audit-entity="REQ-03.3"]').count(), 0, 'Deferred REQ-03.3 should suppress unlinked warning');
+        await page.locator('aside nav').getByRole('button', { name: /Features/ }).click();
+        await page.locator('[data-feature-row="FEAT-03"]').click();
+        await page.locator('[data-req-status-toggle="REQ-03.3"]').click(); // back to Open
+        await page.locator('[data-req-status-toggle="REQ-03.1"]').click(); // Done -> check Export Studio renders [x]
+        await page.locator('aside nav').getByRole('button', { name: /Export/ }).click();
+        const feat3ExportBtn = page.locator('aside').filter({ has: page.getByLabel('Filter export files') }).getByRole('button', { name: 'docs/features/FEAT-03-calculation-history-tape.md' });
+        await page.getByRole('button', { name: 'Raw', exact: true }).click();
+        await feat3ExportBtn.click();
+        assert.ok((await page.getByTestId('export-code-preview').innerText()).includes('- [x] `REQ-03.1`'), 'Expected checked checkbox for done requirement');
+        await page.getByRole('button', { name: 'Preview', exact: true }).click();
+        await page.locator('aside nav').getByRole('button', { name: /Features/ }).click();
+        await page.locator('[data-feature-row="FEAT-03"]').click();
+        await page.locator('[data-req-status-toggle="REQ-03.1"]').click(); // Deferred
+        await page.locator('[data-req-status-toggle="REQ-03.1"]').click(); // back to Open
+        await page.locator('[data-req-row="REQ-03.3"]').click();
         const backlinksHeading = page.getByRole('heading', { name: /Used by \(/ }).first();
         await backlinksHeading.waitFor({ state: 'visible' });
         const backlinksSection = backlinksHeading.locator('..').locator('..');
         await backlinksSection.getByRole('button', { name: /MOD-01/ }).first().click();
         await page.waitForTimeout(150);
         await page.getByRole('heading', { name: 'Module Map' }).waitFor({ state: 'visible' });
-        console.log('  OK: Health Audit flagged REQ-03.3, Jump to fix opened Requirement Details panel, and Backlink jumped to Module Map');
+        console.log('  OK: Requirement status cycling (Open/Done/Deferred), deferred warning suppression, [x] export & Backlink jump verified');
+
+        // Verify hosted JSON Schema endpoint on local static preview server
+        const schemaCheck = await page.evaluate(async () => {
+          const r = await fetch('/schema/v4.json');
+          return { status: r.status, json: await r.json() };
+        });
+        assert.equal(schemaCheck.status, 200);
+        assert.equal(schemaCheck.json.title, 'SlothSpecsProject');
+        console.log('  OK: /schema/v4.json served cleanly');
 
         // Export Studio: Rendered Wiki Preview navigation + inline SVG + Raw toggle + Eject modal + ZIP download
         await page.locator('aside nav').getByRole('button', { name: /Export/ }).click();
@@ -807,9 +853,9 @@ async function main() {
         assert.equal(idbInfo.version, 3, `Expected IndexedDB v3, got ${idbInfo.version}`);
         assert.ok(idbInfo.stores.includes('folderHandles'), `Expected folderHandles store, got: ${idbInfo.stores.join(', ')}`);
         assert.ok(idbInfo.stores.includes('workItems'), `Expected workItems store, got: ${idbInfo.stores.join(', ')}`);
-        assert.equal(idbInfo.schemaVersion, 3, `Expected project upgraded to schemaVersion 3, got ${idbInfo.schemaVersion}`);
+        assert.equal(idbInfo.schemaVersion, 4, `Expected project upgraded to schemaVersion 4, got ${idbInfo.schemaVersion}`);
         assert.equal(upErrors.length, 0, `IDB upgrade errors: ${upErrors.join(' | ')}`);
-        console.log('  OK: IndexedDB v1 -> v3 upgrade (folderHandles + workItems) & v2 -> v3 project auto-migration verified');
+        console.log('  OK: IndexedDB v1 -> v3 upgrade (folderHandles + workItems) & v2 -> v4 project auto-migration verified');
         await upgradeContext.close();
       } finally {
         server.close();

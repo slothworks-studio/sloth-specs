@@ -1,15 +1,19 @@
-import type { SlothSpecsProject } from '../model/types';
+import type { SlothSpecsProject, WorkItem } from '../model/types';
 import { validateProjectJson } from '../model/ids';
+import { normalizeWorkQueueRecord } from '../model/workQueue';
+import { normalizeSpecAppUrl } from '../model/deepLinks';
 import {
   ejectAgentsMdContent,
   generateWikiFiles,
   mergeManagedAgentsMd,
   type WikiExportOptions,
 } from '../engine/exporters';
-import { dataUrlToBytes } from '../engine/designSystem';
+import { assetExportFilename, bytesToDataUrl, dataUrlToBytes } from '../engine/designSystem';
 
 export const CANONICAL_SPEC_PATH = 'docs/sloth-specs.json';
 const FALLBACK_SPEC_PATH = 'sloth-specs.json';
+export const LOCAL_WORK_QUEUE_DIR = '.sloth-specs';
+export const LOCAL_WORK_QUEUE_PATH = '.sloth-specs/work-queue.json';
 const MANAGED_CLEANUP_DIRS = ['docs/features', 'docs/pages', 'docs/wireframes'] as const;
 
 export interface WritableStreamLike {
@@ -249,11 +253,38 @@ export async function readProjectFromFolder(dirHandle: DirHandleLike): Promise<R
     if (!validated.ok) {
       return { ok: false, error: `${path}: ${validated.error}` };
     }
+
+    // Re-hydrate externalized asset payloads from docs/assets/* when dataUrl is omitted
+    let hydratedProject = validated.project;
+    if (hydratedProject.designSystem && hydratedProject.designSystem.assets.length > 0) {
+      const nextAssets = await Promise.all(
+        hydratedProject.designSystem.assets.map(async (asset) => {
+          if (asset.dataUrl) return asset;
+          const relPath = asset.assetPath?.trim() || `docs/assets/${assetExportFilename(asset)}`;
+          const bytes = await readBinaryFile(dirHandle, relPath);
+          if (!bytes || bytes.byteLength === 0) return asset;
+          return {
+            ...asset,
+            assetPath: relPath,
+            dataUrl: bytesToDataUrl(bytes, asset.mimeType),
+            byteSize: asset.byteSize > 0 ? asset.byteSize : bytes.byteLength,
+          };
+        }),
+      );
+      hydratedProject = {
+        ...hydratedProject,
+        designSystem: {
+          ...hydratedProject.designSystem,
+          assets: nextAssets,
+        },
+      };
+    }
+
     return {
       ok: true,
       exists: true,
       path,
-      project: validated.project,
+      project: hydratedProject,
       rawText: found.text,
       lastModified: found.lastModified,
       migrated: validated.migrated,
@@ -267,10 +298,16 @@ export async function readProjectFromFolder(dirHandle: DirHandleLike): Promise<R
   }
 }
 
+export interface SyncFolderOptions extends WikiExportOptions {
+  dryRun?: boolean;
+}
+
 export interface SyncFolderResult {
   writtenCount: number;
   skippedCount: number;
   removedCount: number;
+  writtenPaths: string[];
+  removedPaths: string[];
   jsonText: string;
   lastModified: number;
 }
@@ -278,14 +315,17 @@ export interface SyncFolderResult {
 export async function syncProjectToFolder(
   dirHandle: DirHandleLike,
   project: SlothSpecsProject,
-  options?: WikiExportOptions,
+  options?: SyncFolderOptions,
 ): Promise<SyncFolderResult> {
+  const dryRun = options?.dryRun === true;
   const wikiFiles = generateWikiFiles(project, options);
   const expectedPaths = new Set(wikiFiles.map((f) => f.path));
 
   let writtenCount = 0;
   let skippedCount = 0;
   let removedCount = 0;
+  const writtenPaths: string[] = [];
+  const removedPaths: string[] = [];
   let jsonText = '';
   let lastModified = Date.now();
 
@@ -293,22 +333,69 @@ export async function syncProjectToFolder(
     if (file.path === 'AGENTS.md') {
       const existing = await readTextFile(dirHandle, 'AGENTS.md');
       const merged = mergeManagedAgentsMd(existing?.text, file.content);
+      if (dryRun) {
+        if (!existing || existing.text !== merged) {
+          writtenCount += 1;
+          writtenPaths.push(file.path);
+        } else {
+          skippedCount += 1;
+        }
+        continue;
+      }
       const res = await writeTextFileIfChanged(dirHandle, 'AGENTS.md', merged);
-      if (res.wrote) writtenCount += 1;
-      else skippedCount += 1;
+      if (res.wrote) {
+        writtenCount += 1;
+        writtenPaths.push(file.path);
+      } else {
+        skippedCount += 1;
+      }
       continue;
     }
 
     if (file.kind === 'binary' && file.dataUrl) {
-      const res = await writeBinaryFileIfChanged(dirHandle, file.path, dataUrlToBytes(file.dataUrl));
-      if (res.wrote) writtenCount += 1;
-      else skippedCount += 1;
+      const bytes = dataUrlToBytes(file.dataUrl);
+      if (dryRun) {
+        const existing = await readBinaryFile(dirHandle, file.path);
+        if (!existing || !bytesEqual(existing, bytes)) {
+          writtenCount += 1;
+          writtenPaths.push(file.path);
+        } else {
+          skippedCount += 1;
+        }
+        continue;
+      }
+      const res = await writeBinaryFileIfChanged(dirHandle, file.path, bytes);
+      if (res.wrote) {
+        writtenCount += 1;
+        writtenPaths.push(file.path);
+      } else {
+        skippedCount += 1;
+      }
+      continue;
+    }
+
+    if (dryRun) {
+      const existing = await readTextFile(dirHandle, file.path);
+      if (!existing || existing.text !== file.content) {
+        writtenCount += 1;
+        writtenPaths.push(file.path);
+      } else {
+        skippedCount += 1;
+      }
+      if (file.path === CANONICAL_SPEC_PATH) {
+        jsonText = file.content;
+        lastModified = existing?.lastModified ?? Date.now();
+      }
       continue;
     }
 
     const res = await writeTextFileIfChanged(dirHandle, file.path, file.content);
-    if (res.wrote) writtenCount += 1;
-    else skippedCount += 1;
+    if (res.wrote) {
+      writtenCount += 1;
+      writtenPaths.push(file.path);
+    } else {
+      skippedCount += 1;
+    }
 
     if (file.path === CANONICAL_SPEC_PATH) {
       jsonText = file.content;
@@ -329,8 +416,11 @@ export async function syncProjectToFolder(
       }
     }
     for (const staleName of toRemove) {
-      await dir.removeEntry(staleName);
+      if (!dryRun) {
+        await dir.removeEntry(staleName);
+      }
       removedCount += 1;
+      removedPaths.push(`${dirPath}/${staleName}`);
     }
   }
 
@@ -338,13 +428,145 @@ export async function syncProjectToFolder(
     writtenCount,
     skippedCount,
     removedCount,
+    writtenPaths,
+    removedPaths,
     jsonText,
     lastModified,
   };
 }
 
+export function serializeWorkQueueJson(
+  projectSlug: string,
+  record: { counter: number; items: WorkItem[] },
+  options?: { baseUrl?: string; updatedAt?: string },
+): string {
+  const baseUrl = normalizeSpecAppUrl(options?.baseUrl);
+  const payload = {
+    $schema: `${baseUrl}/schema/work-queue-v1.json`,
+    schemaVersion: 1,
+    projectSlug,
+    updatedAt: options?.updatedAt ?? new Date().toISOString(),
+    counter: record.counter,
+    items: record.items,
+  };
+  return `${JSON.stringify(payload, null, 2)}\n`;
+}
+
+export async function ensureGitignoreIgnoresLocalDir(dirHandle: DirHandleLike): Promise<boolean> {
+  const existing = await readTextFile(dirHandle, '.gitignore');
+  const currentText = existing?.text ?? '';
+  const hasRule = currentText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .some(
+      (line) =>
+        !line.startsWith('#') &&
+        (line === LOCAL_WORK_QUEUE_DIR ||
+          line === `${LOCAL_WORK_QUEUE_DIR}/` ||
+          line === `/${LOCAL_WORK_QUEUE_DIR}` ||
+          line === `/${LOCAL_WORK_QUEUE_DIR}/`),
+    );
+  if (hasRule) return false;
+  const separator = !currentText
+    ? ''
+    : currentText.endsWith('\n')
+      ? '\n'
+      : '\n\n';
+  const nextText = `${currentText}${separator}# Sloth Specs local-only work queue\n${LOCAL_WORK_QUEUE_DIR}/\n`;
+  const res = await writeTextFileIfChanged(dirHandle, '.gitignore', nextText);
+  return res.wrote;
+}
+
+export type ReadWorkQueueResult =
+  | { ok: true; exists: false }
+  | {
+      ok: true;
+      exists: true;
+      counter: number;
+      items: WorkItem[];
+      rawText: string;
+      lastModified: number;
+    }
+  | { ok: false; error: string };
+
+export async function readWorkQueueFromFolder(dirHandle: DirHandleLike): Promise<ReadWorkQueueResult> {
+  try {
+    const found = await readTextFile(dirHandle, LOCAL_WORK_QUEUE_PATH);
+    if (!found) return { ok: true, exists: false };
+    const parsed = JSON.parse(found.text) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: `${LOCAL_WORK_QUEUE_PATH}: Expected a JSON object.` };
+    }
+    if (!Array.isArray((parsed as Record<string, unknown>).items)) {
+      return { ok: false, error: `${LOCAL_WORK_QUEUE_PATH}: Missing required "items" array.` };
+    }
+    const normalized = normalizeWorkQueueRecord('', parsed);
+    return {
+      ok: true,
+      exists: true,
+      counter: normalized.counter,
+      items: normalized.items,
+      rawText: found.text,
+      lastModified: found.lastModified,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : `Failed to read ${LOCAL_WORK_QUEUE_PATH}.`,
+    };
+  }
+}
+
+export interface SyncWorkQueueResult {
+  wrote: boolean;
+  updatedGitignore: boolean;
+  jsonText: string;
+  lastModified: number;
+}
+
+export async function syncWorkQueueToFolder(
+  dirHandle: DirHandleLike,
+  projectSlug: string,
+  record: { counter: number; items: WorkItem[] },
+  options?: { baseUrl?: string; onlyIfExistsOrNonEmpty?: boolean },
+): Promise<SyncWorkQueueResult> {
+  const onlyIfExistsOrNonEmpty = options?.onlyIfExistsOrNonEmpty !== false;
+  const existing = await readTextFile(dirHandle, LOCAL_WORK_QUEUE_PATH);
+  if (onlyIfExistsOrNonEmpty && !existing && record.items.length === 0) {
+    return { wrote: false, updatedGitignore: false, jsonText: '', lastModified: 0 };
+  }
+  const updatedGitignore = await ensureGitignoreIgnoresLocalDir(dirHandle);
+  // Preserve existing timestamp when content (minus updatedAt) is identical
+  const nextJson = serializeWorkQueueJson(projectSlug, record, { baseUrl: options?.baseUrl });
+  if (existing) {
+    try {
+      const prevParsed = JSON.parse(existing.text) as Record<string, unknown>;
+      const prevCore = JSON.stringify({ counter: prevParsed.counter, items: prevParsed.items });
+      const nextCore = JSON.stringify({ counter: record.counter, items: record.items });
+      if (prevCore === nextCore) {
+        return {
+          wrote: false,
+          updatedGitignore,
+          jsonText: existing.text,
+          lastModified: existing.lastModified,
+        };
+      }
+    } catch {
+      // Fall through and rewrite invalid file
+    }
+  }
+  const res = await writeTextFileIfChanged(dirHandle, LOCAL_WORK_QUEUE_PATH, nextJson);
+  return {
+    wrote: res.wrote,
+    updatedGitignore,
+    jsonText: nextJson,
+    lastModified: res.lastModified,
+  };
+}
+
 export interface EjectFolderResult {
   removedJson: boolean;
+  removedWorkQueue: boolean;
   updatedAgentsMd: boolean;
   writtenDocs: number;
 }
@@ -380,9 +602,29 @@ export async function ejectSlothSpecsFromFolder(
 
   const removedCanonical = await removeOptionalFile(dirHandle, CANONICAL_SPEC_PATH);
   const removedFallback = await removeOptionalFile(dirHandle, FALLBACK_SPEC_PATH);
+  const removedWorkQueue = await removeOptionalFile(dirHandle, LOCAL_WORK_QUEUE_PATH);
+  if (removedWorkQueue) {
+    const localDir = await resolveDir(dirHandle, [LOCAL_WORK_QUEUE_DIR], false);
+    if (localDir && typeof localDir.entries === 'function') {
+      let empty = true;
+      for await (const _entry of localDir.entries()) {
+        void _entry;
+        empty = false;
+        break;
+      }
+      if (empty) {
+        try {
+          await dirHandle.removeEntry(LOCAL_WORK_QUEUE_DIR);
+        } catch {
+          // Non-fatal
+        }
+      }
+    }
+  }
 
   return {
     removedJson: removedCanonical || removedFallback,
+    removedWorkQueue,
     updatedAgentsMd,
     writtenDocs,
   };
@@ -390,7 +632,9 @@ export async function ejectSlothSpecsFromFolder(
 
 export interface MemoryDirHandle extends DirHandleLike {
   dumpTextFiles: () => Record<string, string>;
+  dumpBinaryFiles: () => Record<string, Uint8Array>;
   seedTextFile: (relPath: string, content: string, lastModified?: number) => void;
+  seedBinaryFile: (relPath: string, bytes: Uint8Array, lastModified?: number) => void;
 }
 
 /**
@@ -508,6 +752,37 @@ export function createMemoryDirHandle(name = 'mock-repo'): MemoryDirHandle {
         }
       }
       return out;
+    },
+    dumpBinaryFiles() {
+      const out: Record<string, Uint8Array> = {};
+      for (const [k, v] of files.entries()) {
+        out[k] = v.bytes.slice();
+      }
+      for (const [dName, dHandle] of dirs.entries()) {
+        for (const [subPath, subBytes] of Object.entries(dHandle.dumpBinaryFiles())) {
+          out[`${dName}/${subPath}`] = subBytes;
+        }
+      }
+      return out;
+    },
+    seedBinaryFile(relPath, bytes, lastModified) {
+      const { dirs: pathDirs, filename } = splitPath(relPath);
+      if (pathDirs.length > 0) {
+        const [head, ...rest] = pathDirs;
+        let sub = dirs.get(head);
+        if (!sub) {
+          sub = createMemoryDirHandle(head);
+          dirs.set(head, sub);
+        }
+        const remaining = rest.length > 0 ? `${rest.join('/')}/${filename}` : filename;
+        sub.seedBinaryFile(remaining, bytes, lastModified);
+        return;
+      }
+      tick += 1000;
+      files.set(filename, {
+        bytes: bytes.slice(),
+        lastModified: lastModified ?? tick,
+      });
     },
     seedTextFile(relPath, content, lastModified) {
       const { dirs: pathDirs, filename } = splitPath(relPath);

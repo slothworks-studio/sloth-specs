@@ -16,5 +16,5 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "tests", "cloudflare", "vite.base.ts", "vite.singlefile.config.ts", "vite.pwa.config.ts", "vitest.config.ts"]
+  "include": ["src", "tests", "cloudflare", "vite.base.ts", "vite.singlefile.config.ts", "vite.pwa.config.ts", "vite.cli.config.ts", "vitest.config.ts"]
 }

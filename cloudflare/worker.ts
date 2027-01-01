@@ -47,8 +47,18 @@ export default {
 
     if (REVALIDATE_PATHS.has(url.pathname)) {
       headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
+    } else if (url.pathname.startsWith('/schema/')) {
+      headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
+      headers.set('Access-Control-Allow-Origin', '*');
     } else if (url.pathname.startsWith('/assets/')) {
       headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+    }
+
+    if (assetResponse.ok && url.pathname.startsWith('/schema/')) {
+      const contentType = headers.get('Content-Type')?.trim().toLowerCase() ?? '';
+      if (!contentType || contentType.startsWith('application/octet-stream')) {
+        headers.set('Content-Type', 'application/schema+json; charset=utf-8');
+      }
     }
 
     if (assetResponse.ok && url.pathname === '/downloads/sloth-specs.html') {

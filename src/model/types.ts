@@ -69,9 +69,12 @@ export interface RoleDef {
   outOfScope?: string;         // what they cannot do
 }
 
+export type RequirementStatus = 'open' | 'done' | 'deferred';
+
 export interface RequirementDef {
   id: string;                  // 'REQ-01.1'
   text: string;                // supports inline @ID chips
+  status?: RequirementStatus;  // defaults to 'open'
   tags?: string[];             // lightweight virtual grouping labels
   schemaIds: string[];
   resourceRefs: string[];      // 'RES-01' or 'RES-01.fnName'
@@ -267,7 +270,7 @@ export interface CrossCuttingEntry {
 }
 
 export const MIN_SUPPORTED_SCHEMA_VERSION = 1 as const;
-export const CURRENT_SCHEMA_VERSION = 3 as const;
+export const CURRENT_SCHEMA_VERSION = 4 as const;
 export type SchemaVersion = typeof CURRENT_SCHEMA_VERSION;
 
 export interface ProjectOverview {
@@ -372,6 +375,8 @@ export interface DesignAsset {
   filename: string;
   mimeType: string;
   dataUrl: string;
+  /** Relative repository path when externalized out of docs/sloth-specs.json (e.g. "docs/assets/AST-01-mockup.png") */
+  assetPath?: string;
   byteSize: number;
   width?: number;
   height?: number;

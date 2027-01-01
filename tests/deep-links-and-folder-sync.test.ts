@@ -11,6 +11,7 @@ import {
   ejectAgentsMdContent,
   generateWikiFiles,
   mergeManagedAgentsMd,
+  serializeCanonicalProjectJson,
   SLOTH_SPECS_END,
   SLOTH_SPECS_START,
 } from '../src/engine/exporters';
@@ -19,8 +20,11 @@ import {
   CANONICAL_SPEC_PATH,
   createMemoryDirHandle,
   ejectSlothSpecsFromFolder,
+  LOCAL_WORK_QUEUE_PATH,
   readProjectFromFolder,
+  readWorkQueueFromFolder,
   syncProjectToFolder,
+  syncWorkQueueToFolder,
 } from '../src/store/folderSync';
 import { createSampleProject } from '../src/model/sampleProject';
 import { migrateProject } from '../src/model/migrations';
@@ -157,5 +161,89 @@ describe('Folder sync engine & Eject (in-memory directory handle)', () => {
     expect(afterEject['AGENTS.md']).not.toContain('docs/sloth-specs.json');
     expect(afterEject['docs/scripts.md']).toContain('SCR-01');
     expect(afterEject['docs/pages/DOC-01-keyboard-shortcuts.md']).toContain('Keyboard Shortcuts');
+  });
+
+  it('re-hydrates externalized SVG and binary PNG assets from docs/assets/ without reload loops', async () => {
+    const repo = createMemoryDirHandle('asset-repo');
+    const sample = createSampleProject();
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+    sample.counters.AST = 2;
+    sample.designSystem!.assets.push({
+      id: 'AST-02',
+      title: 'Binary Mockup',
+      kind: 'Screenshot',
+      filename: 'mockup.png',
+      mimeType: 'image/png',
+      dataUrl: `data:image/png;base64,${Buffer.from(pngBytes).toString('base64')}`,
+      byteSize: pngBytes.byteLength,
+    });
+    await syncProjectToFolder(repo, sample);
+
+    const diskFiles = repo.dumpTextFiles();
+    const diskJson = JSON.parse(diskFiles[CANONICAL_SPEC_PATH]) as {
+      designSystem: { assets: Array<Record<string, unknown>> };
+    };
+    expect(diskJson.designSystem.assets[0].dataUrl).toBeUndefined();
+    expect(diskJson.designSystem.assets[0].assetPath).toBe('docs/assets/AST-01-calculator-layout-mockup.svg');
+    expect(diskJson.designSystem.assets[1].dataUrl).toBeUndefined();
+    expect(diskJson.designSystem.assets[1].assetPath).toBe('docs/assets/AST-02-binary-mockup.png');
+
+    const reloaded = await readProjectFromFolder(repo);
+    expect(reloaded.ok).toBe(true);
+    if (reloaded.ok && reloaded.exists) {
+      expect(reloaded.project.designSystem?.assets[0].dataUrl).toContain('data:image/svg+xml');
+      expect(reloaded.project.designSystem?.assets[1].dataUrl).toContain('data:image/png;base64,');
+      // Canonical serialization matches identically between memory & hydrated disk copy
+      expect(serializeCanonicalProjectJson(reloaded.project)).toBe(serializeCanonicalProjectJson(sample));
+    }
+  });
+
+  it('syncs gitignored .sloth-specs/work-queue.json, preserves existing .gitignore entries, and removes it on eject', async () => {
+    const repo = createMemoryDirHandle('wq-repo');
+    repo.seedTextFile('.gitignore', 'node_modules/\ndist/');
+
+    const sample = createSampleProject();
+    // Empty queue does not touch .gitignore or create local queue dir
+    const emptyRes = await syncWorkQueueToFolder(repo, sample.slug, { counter: 0, items: [] });
+    expect(emptyRes.wrote).toBe(false);
+    expect(emptyRes.updatedGitignore).toBe(false);
+    expect(repo.dumpTextFiles()[LOCAL_WORK_QUEUE_PATH]).toBeUndefined();
+
+    const item = {
+      id: 'WI-01',
+      kind: 'bug' as const,
+      status: 'open' as const,
+      title: 'Fix divide by zero',
+      description: 'Check @REQ-01.3',
+      linkedIds: ['REQ-01.3'],
+      createdAt: '2027-01-01T00:00:00.000Z',
+      updatedAt: '2027-01-01T00:00:00.000Z',
+    };
+    const wqRes = await syncWorkQueueToFolder(repo, sample.slug, { counter: 1, items: [item] });
+    expect(wqRes.wrote).toBe(true);
+    expect(wqRes.updatedGitignore).toBe(true);
+
+    const files = repo.dumpTextFiles();
+    expect(files['.gitignore']).toContain('node_modules/');
+    expect(files['.gitignore']).toContain('dist/');
+    expect(files['.gitignore']).toContain('.sloth-specs/');
+    expect(files[LOCAL_WORK_QUEUE_PATH]).toContain('work-queue-v1.json');
+
+    const wqRead = await readWorkQueueFromFolder(repo);
+    expect(wqRead.ok).toBe(true);
+    if (wqRead.ok && wqRead.exists) {
+      expect(wqRead.counter).toBe(1);
+      expect(wqRead.items[0].title).toBe('Fix divide by zero');
+    }
+
+    // Re-syncing identical items does not rewrite file or duplicate .gitignore line
+    const wqSecond = await syncWorkQueueToFolder(repo, sample.slug, { counter: 1, items: [item] });
+    expect(wqSecond.wrote).toBe(false);
+    expect(wqSecond.updatedGitignore).toBe(false);
+
+    // Eject removes .sloth-specs/work-queue.json
+    const ejectRes = await ejectSlothSpecsFromFolder(repo, sample);
+    expect(ejectRes.removedWorkQueue).toBe(true);
+    expect(repo.dumpTextFiles()[LOCAL_WORK_QUEUE_PATH]).toBeUndefined();
   });
 });

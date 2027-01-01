@@ -265,26 +265,28 @@ function modeInstructions(mode: PromptMode, includeDeepLinks: boolean): string[]
         '1. Investigate and fix each bug below against the referenced requirements and constraints.',
         '2. Run the relevant test/check scripts documented below and add regression tests where practical.',
         `3. Do **not** silently alter requirements to fit broken behavior. If a requirement itself is ambiguous or contradicted by the codebase, stop and flag it clearly. ${deepLinkNote}`,
-        '4. Summarize root cause, files changed, verification results, and which `WI-XX` items are ready to mark **Done**.',
+        '4. Set verified requirements\' `status` to `"done"` in `docs/sloth-specs.json` (and update `WI-XX` `status` / `resolutionNote` in `.sloth-specs/work-queue.json` if present locally — do not commit `.sloth-specs/`).',
+        '5. Summarize root cause, files changed, verification results, and which `WI-XX` items are ready to mark **Done**.',
       ];
     case 'spec_and_audit':
       return [
         '1. **Audit first** against Non-Negotiables, ADRs, Design Rules, Schemas, and Module boundaries. Flag any breaking impacts or contradictions clearly before making edits.',
-        '2. Update `docs/sloth-specs.json` directly (preserve existing IDs, increment `counters.<PREFIX>` for any newly added entities, never reuse deleted IDs, and do not hand-edit generated SVGs or `docs/traceability.md`).',
+        '2. Update `docs/sloth-specs.json` directly (preserve existing IDs, increment `counters.<PREFIX>` for any newly added entities, never reuse deleted IDs, and do not hand-edit generated SVGs or `docs/traceability.md`). If `sloth-specs` CLI is available, run `sloth-specs validate` (or `sloth-specs sync`) after editing.',
         `3. **Stop before writing application code** so I can review the updated spec, graphs, and Health Audit before queueing for build. ${deepLinkNote}`,
         '4. Reply with a concise summary of every added/updated ID, any open questions or contradictions, and a recommended build order.',
       ];
     case 'spec_audit_and_build':
       return [
         '1. Audit the proposed changes against Non-Negotiables, ADRs, Design Rules, Schemas, and Module boundaries. If a blocking contradiction exists, stop and ask before coding.',
-        '2. Update `docs/sloth-specs.json` directly (preserve existing IDs, increment `counters.<PREFIX>`, never hand-edit generated SVGs or `docs/traceability.md`).',
+        '2. Update `docs/sloth-specs.json` directly (preserve existing IDs, increment `counters.<PREFIX>`, never hand-edit generated SVGs or `docs/traceability.md`). If `sloth-specs` CLI is available, run `sloth-specs validate` (or `sloth-specs sync`) after editing.',
         '3. Implement the approved changes in **vertical slices** with tests and run the relevant scripts below.',
-        `4. Summarize spec IDs updated, code changes, verification output, and which \`WI-XX\` items are ready to mark **Done**. ${deepLinkNote}`,
+        '4. Flip verified requirements\' `status` to `"done"` in `docs/sloth-specs.json` (and update `WI-XX` `status` / `resolutionNote` in `.sloth-specs/work-queue.json` if present locally — do not commit `.sloth-specs/`).',
+        `5. Summarize spec IDs updated, code changes, verification output, and which \`WI-XX\` items are ready to mark **Done**. ${deepLinkNote}`,
       ];
     case 'formalize_drafts':
       return [
         '1. Convert the rough draft notes below into structured entities (`FEAT-XX`, `REQ-XX.Y`, `SCH-XX`, `RES-XX`, `CMP-XX`/`SHL-XX`, `MOD-XX`, `DOC-XX`, etc.) inside `docs/sloth-specs.json`.',
-        '2. Follow existing project conventions: reference schemas via `ref(SCH-XX)`, increment `counters.<PREFIX>`, keep IDs monotonic, and avoid duplicating existing features or rules.',
+        '2. Follow existing project conventions: reference schemas via `ref(SCH-XX)`, increment `counters.<PREFIX>`, keep IDs monotonic, and avoid duplicating existing features or rules. Run `sloth-specs validate` (or `sloth-specs sync`) if available after editing.',
         `3. **Do not implement application code yet.** Flag any gaps, ambiguities, or contradictions with existing requirements. ${deepLinkNote}`,
         '4. Summarize the new/updated IDs and any questions to clarify before moving items to **Queued**.',
       ];
@@ -316,9 +318,12 @@ export function buildAgentPrompt(
   } else {
     for (const item of items) {
       const kindTag = item.kind.toUpperCase();
+      const itemLinkSuffix = includeDeepLinks
+        ? ` — [open](${buildEntityDeepLink(project.slug || 'project', item.id, baseUrl)})`
+        : '';
       lines.push(
         '',
-        `### [${item.id}] (${kindTag} · ${item.status}) ${item.title.trim() || 'Untitled item'}`,
+        `### [${item.id}] (${kindTag} · ${item.status}) ${item.title.trim() || 'Untitled item'}${itemLinkSuffix}`,
       );
       if (item.description.trim()) {
         lines.push(item.description.trim());
@@ -363,6 +368,19 @@ export function buildAgentPrompt(
           ? ` ([open](${buildEntityDeepLink(project.slug || 'project', adr.id, baseUrl)}))`
           : '';
         lines.push(`- **${adr.id} — ${adr.title}**${suffix}`);
+      }
+    }
+
+    const designRules = project.designSystem?.rules ?? [];
+    if (designRules.length > 0) {
+      lines.push('', '## Design Rules');
+      for (const rule of designRules) {
+        const cat = rule.category?.trim() ? ` (${rule.category.trim()})` : '';
+        const suffix = includeDeepLinks
+          ? ` ([open](${buildEntityDeepLink(project.slug || 'project', rule.id, baseUrl)}))`
+          : '';
+        const text = rule.text.trim() ? `: ${rule.text.trim()}` : '';
+        lines.push(`- **${rule.id} — ${rule.title || rule.id}**${cat}${suffix}${text}`);
       }
     }
 

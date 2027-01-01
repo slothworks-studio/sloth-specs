@@ -182,7 +182,7 @@ export const PromptPreviewModal: React.FC<PromptPreviewModalProps> = ({
                   }}
                   className="accent-cyan-500"
                 />
-                <span>Include Non-Negotiables &amp; scripts</span>
+                <span>Include Non-Negotiables, design rules &amp; scripts</span>
               </label>
               <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                 <input

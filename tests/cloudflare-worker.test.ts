@@ -151,11 +151,25 @@ describe('cloudflare/worker', () => {
     expect(nmRes.headers.get('Cache-Control')).toBe('public, max-age=0, must-revalidate');
   });
 
+  it('serves /schema/* with revalidation, CORS, and schema+json Content-Type', async () => {
+    const { env } = makeEnv(
+      () => new Response('{"title":"SlothSpecsProject"}', { status: 200, headers: { 'Content-Type': 'application/octet-stream' } }),
+    );
+    const res = await worker.fetch(new Request('https://specs.slothworks.studio/schema/v4.json'), env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('public, max-age=0, must-revalidate');
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(res.headers.get('Content-Type')).toBe('application/schema+json; charset=utf-8');
+    expectSecurityHeaders(res);
+  });
+
   it('keeps public/_headers in sync with the expected caching and download policy', () => {
     const headersPath = path.resolve(process.cwd(), 'public/_headers');
     const content = fs.readFileSync(headersPath, 'utf8');
     expect(content).toContain('Cache-Control: public, max-age=0, must-revalidate');
     expect(content).toContain('Content-Disposition: attachment; filename="sloth-specs.html"');
+    expect(content).toContain('/schema/*');
+    expect(content).toContain('Access-Control-Allow-Origin: *');
     expect(content).toContain('/assets/*');
     expect(content).toContain('Cache-Control: public, max-age=31536000, immutable');
     expect(content).not.toContain('Content-Security-Policy');

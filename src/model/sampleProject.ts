@@ -451,6 +451,7 @@ export function createSampleProject(): SlothSpecsProject {
           {
             id: 'REQ-01.1',
             text: 'Clicking digits, decimal point, negate (`+/-`), backspace, or `AC` emits @SCH-03 events to @RES-01.applyInput.',
+            status: 'open',
             tags: ['Input'],
             schemaIds: ['SCH-03'],
             resourceRefs: ['RES-01.applyInput'],
@@ -460,6 +461,7 @@ export function createSampleProject(): SlothSpecsProject {
           {
             id: 'REQ-01.2',
             text: 'Supports chained `+`, `-`, `*`, `/` calculations and evaluates cleanly when pressing `=`.',
+            status: 'open',
             tags: ['Math'],
             schemaIds: ['SCH-01', 'SCH-03'],
             resourceRefs: ['RES-01.applyInput'],
@@ -469,6 +471,7 @@ export function createSampleProject(): SlothSpecsProject {
           {
             id: 'REQ-01.3',
             text: 'Division by zero sets a recoverable `error` string on @SCH-01 without panicking and resets on the next digit.',
+            status: 'open',
             tags: ['Input'],
             schemaIds: ['SCH-01'],
             resourceRefs: ['RES-01.applyInput'],
@@ -489,6 +492,7 @@ export function createSampleProject(): SlothSpecsProject {
           {
             id: 'REQ-02.1',
             text: 'Digits, operators, `Enter`, `Backspace`, and `Escape` trigger identical @RES-01.applyInput events as @CMP-02 buttons.',
+            status: 'open',
             tags: ['Keyboard'],
             schemaIds: ['SCH-03'],
             resourceRefs: ['RES-01.applyInput'],
@@ -498,6 +502,7 @@ export function createSampleProject(): SlothSpecsProject {
           {
             id: 'REQ-02.2',
             text: 'Copy toolbar button and `Ctrl/Cmd+C` copy `display` from @SCH-01 using @RES-02.copyDisplay.',
+            status: 'open',
             tags: ['Clipboard'],
             schemaIds: ['SCH-01'],
             resourceRefs: ['RES-02.copyDisplay'],
@@ -518,6 +523,7 @@ export function createSampleProject(): SlothSpecsProject {
           {
             id: 'REQ-03.1',
             text: 'Each completed `=` evaluation appends a @SCH-02 entry shown in @CMP-03.',
+            status: 'open',
             tags: ['History'],
             schemaIds: ['SCH-02'],
             resourceRefs: ['RES-01.applyInput'],
@@ -527,6 +533,7 @@ export function createSampleProject(): SlothSpecsProject {
           {
             id: 'REQ-03.2',
             text: 'Users can clear all session entries via @RES-01.clearHistory without losing the displayed value.',
+            status: 'open',
             tags: ['History'],
             schemaIds: ['SCH-02'],
             resourceRefs: ['RES-01.clearHistory'],
@@ -536,6 +543,7 @@ export function createSampleProject(): SlothSpecsProject {
           {
             id: 'REQ-03.3',
             text: 'Optional future enhancement: export session history tape to a plain-text file.',
+            status: 'open',
             tags: ['Export'],
             schemaIds: ['SCH-02'],
             resourceRefs: [],
@@ -557,6 +565,7 @@ export function createSampleProject(): SlothSpecsProject {
           {
             id: 'REQ-04.1',
             text: 'Selecting a history row in @CMP-03 feeds its numeric result back into @SCH-01 via @RES-01.applyInput.',
+            status: 'open',
             tags: ['History'],
             schemaIds: ['SCH-01', 'SCH-02'],
             resourceRefs: ['RES-01.applyInput'],

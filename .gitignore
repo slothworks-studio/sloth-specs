@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-singlefile/
+dist-cli/
 .wrangler/
 coverage/
 *.log

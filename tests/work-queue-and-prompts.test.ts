@@ -97,13 +97,20 @@ describe('Work Queue prompt generator', () => {
 
     const fixPrompt = buildAgentPrompt(project, [bug], { mode: 'fix_bugs' });
     expect(fixPrompt).toContain('# RustCalc — Fix Bugs');
+    expect(fixPrompt).toContain('### [WI-01]');
+    expect(fixPrompt).toContain('https://specs.slothworks.studio/#p=rustcalc&id=WI-01');
     expect(fixPrompt).toContain('Do **not** silently alter requirements');
+    expect(fixPrompt).toContain('.sloth-specs/work-queue.json');
     expect(fixPrompt).toContain('**REQ-01.3**');
     expect(fixPrompt).toContain('**SCH-01 — CalcState**');
     expect(fixPrompt).toContain('https://specs.slothworks.studio/#p=rustcalc&id=REQ-01.3');
     expect(fixPrompt).toContain('**REQ-99.9** *(not found in current spec');
     expect(fixPrompt).toContain('Project Non-Negotiables');
     expect(fixPrompt).toContain('ADR-01');
+    expect(fixPrompt).toContain('## Design Rules');
+    expect(fixPrompt).toContain('RULE-01');
+    expect(fixPrompt).toContain('RULE-02');
+    expect(fixPrompt).toContain('https://specs.slothworks.studio/#p=rustcalc&id=RULE-01');
     expect(fixPrompt).toContain('cargo test');
 
     const auditPrompt = buildAgentPrompt(project, [makeItem({ kind: 'change', title: 'Unit converter' })], {
@@ -112,8 +119,10 @@ describe('Work Queue prompt generator', () => {
       includeConstraints: false,
     });
     expect(auditPrompt).toContain('**Stop before writing application code**');
+    expect(auditPrompt).toContain('sloth-specs validate');
     expect(auditPrompt).not.toContain('https://specs.slothworks.studio/#p=rustcalc');
     expect(auditPrompt).not.toContain('Project Non-Negotiables');
+    expect(auditPrompt).not.toContain('## Design Rules');
 
     const buildPrompt = buildAgentPrompt(project, [makeItem({ kind: 'change', title: 'Unit converter' })], {
       mode: 'spec_audit_and_build',
