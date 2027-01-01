@@ -41,6 +41,7 @@ export function createBlankProject(name = 'Untitled Spec'): SlothSpecsProject {
       },
       decisions: [],
     },
+    terminology: [],
     schemas: [],
     resources: [],
     roles: [],
@@ -125,6 +126,23 @@ export function createSampleProject(): SlothSpecsProject {
         },
       ],
     },
+    terminology: [
+      {
+        id: 'term-01',
+        term: 'BLE',
+        meaning: 'Bluetooth Low Energy — short-range wireless protocol used to discover and poll nearby environmental sensor probes.',
+      },
+      {
+        id: 'term-02',
+        term: 'Telemetry Sample',
+        meaning: 'A single timestamped measurement (temperature and optional humidity) read directly from a physical sensor probe.',
+      },
+      {
+        id: 'term-03',
+        term: 'Site Code',
+        meaning: 'Short human-readable prefix grouping deployed sensor probes by physical field location.',
+      },
+    ],
     schemas: [
       {
         id: 'SCH-01',

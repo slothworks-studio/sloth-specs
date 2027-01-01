@@ -238,6 +238,20 @@ async function main() {
 
       await assertNoOverlaps(page, 'Overview');
 
+      // Terminology standalone two-column table view
+      await page.locator('aside nav').getByRole('button', { name: /Terminology/ }).click();
+      await page.getByRole('heading', { name: 'Terminology' }).waitFor({ state: 'visible' });
+      assert.equal(await page.locator('[data-terminology-row]').count(), 3, 'Expected 3 sample terminology rows');
+      await page.getByRole('button', { name: 'Add Term' }).first().click();
+      assert.equal(await page.locator('[data-terminology-row]').count(), 4, 'Expected 4 terminology rows after Add Term');
+      const lastTermRow = page.locator('[data-terminology-row]').last();
+      await lastTermRow.getByLabel('Term', { exact: true }).fill('RSSI');
+      await lastTermRow.getByLabel('Meaning', { exact: true }).fill('Received signal strength indicator in dBm.');
+      await assertNoOverlaps(page, 'Terminology');
+      await lastTermRow.getByRole('button', { name: 'Delete term' }).click();
+      assert.equal(await page.locator('[data-terminology-row]').count(), 3, 'Expected 3 terminology rows after delete');
+      console.log('  OK: Terminology two-column table add/edit/delete verified');
+
       // System Graph view (full overview graph + Assets/Design Rules OFF by default + toggle ON + Edit jump)
       await page.locator('aside nav').getByRole('button', { name: /System Graph/ }).click();
       await page.getByTestId('interactive-graph-svg').waitFor({ state: 'visible' });
@@ -436,8 +450,11 @@ async function main() {
       await page.getByRole('heading', { name: 'Module Map' }).waitFor({ state: 'visible' });
       console.log('  OK: Health Audit flagged REQ-03.3, Jump to fix opened Requirement Details panel, and Backlink jumped to Module Map');
 
-      // Export Studio: Graph SVG + Design System MD + Asset preview + Single-File MD + Copy + ZIP download
+      // Export Studio: Graph SVG + Terminology MD + Design System MD + Asset preview + Single-File MD + Copy + ZIP download
       await page.locator('aside nav').getByRole('button', { name: /Export/ }).click();
+      await page.getByRole('button', { name: 'docs/terminology.md' }).click();
+      const termPreview = await page.getByTestId('export-code-preview').innerText();
+      assert.ok(termPreview.includes('| Term | Meaning |') && termPreview.includes('**BLE**'), 'Expected terminology table in docs/terminology.md');
       await page.getByRole('button', { name: 'docs/wireframes/SHL-01-main-app-shell.svg' }).click();
       await page.getByTestId('export-svg-preview').locator('svg').waitFor({ state: 'visible' });
       await page.getByRole('button', { name: 'docs/wireframes/architecture-modules.svg' }).click();

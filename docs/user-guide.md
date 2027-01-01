@@ -72,6 +72,10 @@ Every item receives a permanent, monotonically increasing ID that never changes 
 ### Overview
 - Project summary, **flexible bulleted Tech Stack** (choose a category from the styled dropdown and enter any product/tool name freely), Non-Negotiables, Cross-Cutting Concerns (Auth, Error Handling, Testing, Security), and Architecture Decision Records (`ADR-XX`).
 
+### Terminology
+- Standalone two-column **Term / Meaning** table for project vocabulary and acronyms.
+- Terms are intentionally **not linked or cross-referenced** elsewhere (not indexed in `@ID` mentions, graphs, or Health audits) and export cleanly to `docs/terminology.md`.
+
 ### System Graph
 - Interactive pan, zoom, drag, and auto-layout graph showing how entities connect across the whole system.
 - Use filter chips or presets (`Schemas Only`, `Schemas + Usage`, `Architecture`, `All (+ Design)`).
@@ -133,7 +137,7 @@ Use **Jump to fix** to open the exact item and inspect the filterable Traceabili
 Generates 100% client-side exports with live preview:
 - **Wiki ZIP Bundle (`<slug>-specs.zip`):**
   - `AGENTS.md` (entry point for AI coding agents)
-  - `docs/architecture.md`, `data-model.md`, `resources.md`, `roles.md`, `modules.md`, `ui-ux.md`, `design-system.md`, `traceability.md`
+  - `docs/architecture.md`, `terminology.md`, `data-model.md`, `resources.md`, `roles.md`, `modules.md`, `ui-ux.md`, `design-system.md`, `traceability.md`
   - `docs/features/FEAT-XX-<slug>.md` (with parent/sub-feature links and tag subheadings)
   - `docs/wireframes/*.svg` (deterministic Shell, Component, `architecture-modules.svg`, `data-model-er.svg`, and `system-overview.svg`)
   - `docs/assets/AST-XX-<slug>.<ext>` (clean UTF-8 SVG or binary image files — no base64 dumped into Markdown)

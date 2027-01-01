@@ -4,6 +4,7 @@ import type {
   ResourceFunction,
   StackCategory,
   StackEntry,
+  TerminologyEntry,
   TypeRef,
 } from './types';
 
@@ -134,6 +135,11 @@ export function makeProjectId(): string {
   return `proj-${Date.now().toString(36)}-${rand}`;
 }
 
+export function makeTermId(): string {
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `term-${Date.now().toString(36)}-${rand}`;
+}
+
 export type ValidationResult =
   | { ok: true; project: SlothSpecsProject }
   | { ok: false; error: string };
@@ -178,6 +184,16 @@ export function normalizeProject(project: SlothSpecsProject): SlothSpecsProject 
     assets: Array.isArray(ds?.assets) ? ds.assets : [],
   };
 
+  const terminology: TerminologyEntry[] = Array.isArray(project.terminology)
+    ? project.terminology
+        .filter((e): e is TerminologyEntry => Boolean(e && typeof e === 'object'))
+        .map((e) => ({
+          id: typeof e.id === 'string' && e.id.trim() ? e.id : makeTermId(),
+          term: typeof e.term === 'string' ? e.term : '',
+          meaning: typeof e.meaning === 'string' ? e.meaning : '',
+        }))
+    : [];
+
   return {
     ...project,
     counters,
@@ -185,6 +201,7 @@ export function normalizeProject(project: SlothSpecsProject): SlothSpecsProject 
       ...project.overview,
       stackItems,
     },
+    terminology,
     features: project.features.map((f) => ({
       ...f,
       requirements: f.requirements.map((r) => ({

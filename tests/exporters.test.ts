@@ -20,6 +20,7 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
     const expectedCore = [
       'AGENTS.md',
       'docs/architecture.md',
+      'docs/terminology.md',
       'docs/data-model.md',
       'docs/resources.md',
       'docs/roles.md',
@@ -45,12 +46,20 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
 
     expect(paths).toEqual(expectedCore);
 
+    const agents = await loaded.file('AGENTS.md')!.async('string');
+    expect(agents).toContain('docs/terminology.md');
+
+    const terminology = await loaded.file('docs/terminology.md')!.async('string');
+    expect(terminology).toContain('| Term | Meaning |');
+    expect(terminology).toContain('| **BLE** |');
+
     const dataModel = await loaded.file('docs/data-model.md')!.async('string');
     expect(dataModel).toContain('```mermaid\nerDiagram');
 
     const arch = await loaded.file('docs/architecture.md')!.async('string');
     expect(arch).toContain('```mermaid\nflowchart LR');
     expect(arch).toContain('Does NOT Own');
+    expect(arch).toContain('./terminology.md');
 
     const uiux = await loaded.file('docs/ui-ux.md')!.async('string');
     expect(uiux).toContain('```mermaid\nflowchart TD');
@@ -78,13 +87,35 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
     const sample = createSampleProject();
     const md = generateSingleFileMarkdown(sample);
     const files = generateWikiFiles(sample);
-    expect(files.length).toBe(23);
+    expect(files.length).toBe(24);
     expect(md).toContain('# FieldNote Sensor Hub — Combined System Specification');
+    expect(md).toContain('- [Terminology](#terminology)');
+    expect(md).toContain('## Terminology');
+    expect(md).toContain('| **BLE** |');
     expect(md).toContain('## Design System & Style Guide');
     expect(md).toContain('```mermaid\nflowchart LR');
     expect(md).toContain('```mermaid\nerDiagram');
     expect(md).toContain('```mermaid\nflowchart TD');
     expect(md).toContain('```text');
     expect(md).toContain('REQ-03.3');
+  });
+
+  it('exports terminology cleanly without linking @IDs and escapes table characters', () => {
+    const emptyProj = createSampleProject();
+    delete emptyProj.terminology;
+    const emptyFiles = generateWikiFiles(emptyProj);
+    const emptyTermMd = emptyFiles.find((f) => f.path === 'docs/terminology.md')!.content;
+    expect(emptyTermMd).toContain('_No terminology defined yet._');
+
+    const escapedProj = createSampleProject();
+    escapedProj.terminology = [
+      { id: 'term-a', term: 'Foo | Bar', meaning: 'Line 1\nLine 2 referencing @SCH-01 as plain text' },
+      { id: 'term-blank', term: '   ', meaning: '' },
+    ];
+    const escapedFiles = generateWikiFiles(escapedProj);
+    const escapedTermMd = escapedFiles.find((f) => f.path === 'docs/terminology.md')!.content;
+    expect(escapedTermMd).toContain('| **Foo \\| Bar** | Line 1<br />Line 2 referencing @SCH-01 as plain text |');
+    expect(escapedTermMd).not.toContain('data-model.md#sch-01');
+    expect(escapedTermMd).not.toContain('| **—** | — |');
   });
 });

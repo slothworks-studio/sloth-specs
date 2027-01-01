@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Activity,
+  BookOpen,
   Boxes,
   Cpu,
   Database,
@@ -42,6 +43,7 @@ export const NavRail: React.FC<NavRailProps> = ({ mobileOpen, onCloseMobile }) =
     badgeTone?: 'neutral' | 'error' | 'warning' | 'ok';
   }> = [
     { id: 'overview', label: 'Overview', icon: FileText },
+    { id: 'terminology', label: 'Terminology', icon: BookOpen, badge: (project.terminology ?? []).length },
     { id: 'graph', label: 'System Graph', icon: Network, badge: traceIndex.totalEntities },
     { id: 'schemas', label: 'Schemas', icon: Database, badge: project.schemas.length },
     { id: 'resources', label: 'Resources', icon: Cpu, badge: project.resources.length },

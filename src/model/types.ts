@@ -348,6 +348,12 @@ export interface DesignSystemDef {
   assets: DesignAsset[];
 }
 
+export interface TerminologyEntry {
+  id: string;
+  term: string;
+  meaning: string;
+}
+
 export interface SlothSpecsProject {
   schemaVersion: 1;
   id: string;
@@ -356,6 +362,7 @@ export interface SlothSpecsProject {
   updatedAt: string;
   counters: Record<string, number>; // monotonic counters per ID prefix so deleted IDs are never reused
   overview: ProjectOverview;
+  terminology?: TerminologyEntry[];
   schemas: SchemaDef[];
   resources: ResourceDef[];
   roles: RoleDef[];
@@ -368,6 +375,7 @@ export interface SlothSpecsProject {
 
 export type NavSection =
   | 'overview'
+  | 'terminology'
   | 'graph'
   | 'schemas'
   | 'resources'

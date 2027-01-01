@@ -124,6 +124,29 @@ function buildCompactAsciiGrid(
   return grid.map((row) => row.join('')).join('\n');
 }
 
+function escapeMdCell(value: string): string {
+  return value.trim().replace(/\|/g, '\\|').replace(/\r?\n/g, '<br />');
+}
+
+function buildTerminologyMd(project: SlothSpecsProject): string {
+  const entries = (project.terminology ?? []).filter(
+    (entry) => entry.term.trim().length > 0 || entry.meaning.trim().length > 0,
+  );
+  const body =
+    entries.length > 0
+      ? [
+          '| Term | Meaning |',
+          '| :--- | :--- |',
+          ...entries.map(
+            (entry) =>
+              `| **${escapeMdCell(entry.term) || '—'}** | ${escapeMdCell(entry.meaning) || '—'} |`,
+          ),
+        ].join('\n')
+      : '_No terminology defined yet._';
+
+  return [`# ${project.name} — Terminology`, '', body, ''].join('\n');
+}
+
 function buildAgentsMd(project: SlothSpecsProject): string {
   const featLines = project.features
     .map((f) => `- [${f.id} — ${f.title}](docs/features/${featureFilename(f.id, f.title)}) (\`${f.priority}\`)`)
@@ -134,6 +157,7 @@ function buildAgentsMd(project: SlothSpecsProject): string {
     '',
     '## Source of Truth',
     '- Read [docs/architecture.md](docs/architecture.md) first as the authoritative architecture, module boundary, and decision record.',
+    '- Read [docs/terminology.md](docs/terminology.md) for project-specific terminology and definitions.',
     '- Follow [docs/data-model.md](docs/data-model.md) for all data shapes (`ref(SCH-XX)` — never duplicate embedded schemas).',
     '- Follow [docs/resources.md](docs/resources.md) for typed external API/sensor/service contracts.',
     '- Follow [docs/ui-ux.md](docs/ui-ux.md) and `docs/wireframes/*.svg` for coarse shell layouts and click-through navigation.',
@@ -253,6 +277,7 @@ function buildArchitectureMd(project: SlothSpecsProject): string {
     adrSection,
     '',
     '## Wiki Index',
+    '- [terminology.md](./terminology.md) — Domain terms & definitions',
     '- [data-model.md](./data-model.md) — Schemas & ER diagram',
     '- [resources.md](./resources.md) — External APIs, sensors, services & typed functions',
     '- [roles.md](./roles.md) — User roles & personas',
@@ -794,6 +819,7 @@ export function generateWikiFiles(project: SlothSpecsProject): ExportFile[] {
   const files: ExportFile[] = [
     { path: 'AGENTS.md', content: buildAgentsMd(project), kind: 'markdown' },
     { path: 'docs/architecture.md', content: buildArchitectureMd(project), kind: 'markdown' },
+    { path: 'docs/terminology.md', content: buildTerminologyMd(project), kind: 'markdown' },
     { path: 'docs/data-model.md', content: buildDataModelMd(project), kind: 'markdown' },
     { path: 'docs/resources.md', content: buildResourcesMd(project), kind: 'markdown' },
     { path: 'docs/roles.md', content: buildRolesMd(project), kind: 'markdown' },
@@ -888,6 +914,7 @@ export function generateSingleFileMarkdown(project: SlothSpecsProject): string {
     '',
     '## Table of Contents',
     '- [Architecture](#architecture)',
+    '- [Terminology](#terminology)',
     '- [Data Model](#data-model)',
     '- [Resources & Interfaces](#resources--interfaces)',
     '- [Roles & Personas](#roles--personas)',
@@ -900,6 +927,9 @@ export function generateSingleFileMarkdown(project: SlothSpecsProject): string {
     '---',
     '',
     buildArchitectureMd(project).replace(/^# .+\n/, '## Architecture\n'),
+    '---',
+    '',
+    buildTerminologyMd(project).replace(/^# .+\n/, '## Terminology\n'),
     '---',
     '',
     buildDataModelMd(project).replace(/^# .+\n/, '## Data Model\n'),

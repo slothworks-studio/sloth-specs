@@ -5,10 +5,12 @@ import {
   formatTypeRef,
   nextId,
   nextReqId,
+  normalizeProject,
   sanitizeFnName,
   slugify,
   validateProjectJson,
 } from '../src/model/ids';
+import { buildTraceabilityIndex } from '../src/engine/traceability';
 import { createBlankProject, createSampleProject } from '../src/model/sampleProject';
 import { clampRect, GRID_DIMS } from '../src/model/grid';
 
@@ -151,6 +153,33 @@ describe('TypeRef formatting & serialization', () => {
       expect(parsed.project.schemas[0].props[0].type.refSchemaId).toBe('SCH-01');
       expect(parsed.project.schemas[1].props[0].type.refSchemaId).toBe('SCH-01');
     }
+  });
+
+  it('normalizes optional terminology without breaking legacy imports or traceability', () => {
+    const legacy = createBlankProject('No Terms');
+    delete legacy.terminology;
+
+    const validated = validateProjectJson(JSON.parse(JSON.stringify(legacy)));
+    expect(validated.ok).toBe(true);
+    if (validated.ok) {
+      expect(validated.project.terminology).toEqual([]);
+    }
+
+    const sample = createSampleProject();
+    const baseIndex = buildTraceabilityIndex(sample);
+    const withTerms = normalizeProject({
+      ...sample,
+      terminology: [
+        { id: 'term-1', term: 'Dummy @SCH-99', meaning: 'Should not create broken ref @SCH-99' },
+      ],
+    });
+    expect(withTerms.terminology).toEqual([
+      { id: 'term-1', term: 'Dummy @SCH-99', meaning: 'Should not create broken ref @SCH-99' },
+    ]);
+    const termIndex = buildTraceabilityIndex(withTerms);
+    expect(termIndex.totalEntities).toBe(baseIndex.totalEntities);
+    expect(termIndex.totalLinks).toBe(baseIndex.totalLinks);
+    expect(termIndex.audit).toEqual(baseIndex.audit);
   });
 });
 
