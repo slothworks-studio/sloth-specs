@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Pencil, Trash2 } from 'lucide-react';
 import { useProjectStore } from '../../store/ProjectStoreContext';
 import type { GridDensity, GridRect, NavRule, ShellArea } from '../../model/types';
 import { clampItemsToDensity, DENSITY_ORDER, findOpenSlot, GRID_DIMS } from '../../model/grid';
@@ -7,12 +7,15 @@ import { nextId } from '../../model/ids';
 import { SquareGridCanvas } from './SquareGridCanvas';
 import { GridSteppers } from './GridSteppers';
 import { EntityBadge } from '../common/EntityBadge';
-import { MentionTextarea } from '../common/MentionInput';
+import { MentionText, MentionTextarea } from '../common/MentionInput';
 import { MultiLinkPicker, type LinkOption } from '../common/MultiLinkPicker';
 import { BacklinksPanel } from '../common/BacklinksPanel';
 import { SafeDeleteModal } from '../common/SafeDeleteModal';
 import { Select } from '../common/Select';
 import { AssetLightbox } from '../common/AssetLightbox';
+import { EditorDrawer } from '../common/EditorDrawer';
+import { ReadOnlyTextCard } from '../common/ReadOnlyTextCard';
+import { arrayMove, DragHandle, usePointerReorder } from '../common/usePointerReorder';
 import type { DesignAsset } from '../../model/types';
 
 export const ShellDesigner: React.FC = () => {
@@ -20,6 +23,7 @@ export const ShellDesigner: React.FC = () => {
   const [selectedAreaId, setSelectedAreaId] = useState<string | null>(selectedIds.highlightAreaId);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [lightboxAsset, setLightboxAsset] = useState<DesignAsset | null>(null);
+  const [drawerTarget, setDrawerTarget] = useState<{ kind: 'desc' } | { kind: 'nav'; id: string } | null>(null);
 
   const selectedShell = useMemo(
     () => project.shells.find((s) => s.id === selectedIds.shellId) ?? project.shells[0] ?? null,
@@ -173,6 +177,7 @@ export const ShellDesigner: React.FC = () => {
         roleIds: [],
         notes: '',
       };
+      setDrawerTarget({ kind: 'nav', id });
       return {
         ...prev,
         counters,
@@ -183,13 +188,51 @@ export const ShellDesigner: React.FC = () => {
     });
   };
 
+  const deleteNavRule = (ruleId: string) => {
+    if (!selectedShell) return;
+    updateProject((prev) => ({
+      ...prev,
+      shells: prev.shells.map((s) =>
+        s.id === selectedShell.id
+          ? { ...s, navRules: s.navRules.filter((r) => r.id !== ruleId) }
+          : s,
+      ),
+    }));
+    if (drawerTarget?.kind === 'nav' && drawerTarget.id === ruleId) {
+      setDrawerTarget(null);
+    }
+  };
+
+  const navReorder = usePointerReorder(
+    (selectedShell?.navRules ?? []).map((r) => r.id),
+    (from, to) => {
+      if (!selectedShell) return;
+      updateProject((prev) => ({
+        ...prev,
+        shells: prev.shells.map((s) =>
+          s.id === selectedShell.id
+            ? { ...s, navRules: arrayMove(s.navRules, from, to) }
+            : s,
+        ),
+      }));
+    },
+  );
+
+  const activeNavRule =
+    selectedShell && drawerTarget?.kind === 'nav'
+      ? selectedShell.navRules.find((r) => r.id === drawerTarget.id) ?? null
+      : null;
+
   const confirmDeleteShell = () => {
     if (!pendingDeleteId) return;
     updateProject((prev) => ({
       ...prev,
       shells: prev.shells.filter((s) => s.id !== pendingDeleteId),
     }));
-    if (selectedShell?.id === pendingDeleteId) setSelectedId('shellId', null);
+    if (selectedShell?.id === pendingDeleteId) {
+      setSelectedId('shellId', null);
+      setDrawerTarget(null);
+    }
     setPendingDeleteId(null);
   };
 
@@ -350,20 +393,12 @@ export const ShellDesigner: React.FC = () => {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
               <section className="qs-panel rounded-xl p-4 space-y-3 min-w-0">
                 <h4 className="text-xs font-semibold uppercase tracking-wider qs-muted">Shell Metadata</h4>
-                <MentionTextarea
-                  rows={2}
-                  value={selectedShell.description}
-                  onChange={(val) =>
-                    updateProject(
-                      (prev) => ({
-                        ...prev,
-                        shells: prev.shells.map((s) =>
-                          s.id === selectedShell.id ? { ...s, description: val } : s,
-                        ),
-                      }),
-                      { coalesceKey: `shl-desc:${selectedShell.id}` },
-                    )
-                  }
+                <ReadOnlyTextCard
+                  ariaLabel="Edit shell description"
+                  text={selectedShell.description}
+                  active={drawerTarget?.kind === 'desc'}
+                  placeholder="Click to describe this shell (supports @ID mentions)..."
+                  onClick={() => setDrawerTarget({ kind: 'desc' })}
                 />
                 <MultiLinkPicker
                   label="Roles"
@@ -443,194 +478,70 @@ export const ShellDesigner: React.FC = () => {
                 {selectedShell.navRules.length === 0 ? (
                   <p className="text-xs qs-muted italic">No navigation rules yet.</p>
                 ) : (
-                  <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
-                    {selectedShell.navRules.map((rule) => (
-                      <div
-                        key={rule.id}
-                        className="rounded-lg border qs-border-subtle qs-surface-2/40 p-2.5 space-y-2"
-                      >
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            placeholder="Trigger (e.g. On app launch)"
-                            value={rule.trigger}
-                            onChange={(e) =>
-                              updateProject(
-                                (prev) => ({
-                                  ...prev,
-                                  shells: prev.shells.map((s) =>
-                                    s.id === selectedShell.id
-                                      ? {
-                                          ...s,
-                                          navRules: s.navRules.map((r) =>
-                                            r.id === rule.id ? { ...r, trigger: e.target.value } : r,
-                                          ),
-                                        }
-                                      : s,
-                                  ),
-                                }),
-                                { coalesceKey: `nav-trig:${rule.id}` },
-                              )
+                  <div className="space-y-2">
+                    {selectedShell.navRules.map((rule, idx) => {
+                      const dragItem = navReorder.getItemProps(rule.id, idx);
+                      const isActive = drawerTarget?.kind === 'nav' && drawerTarget.id === rule.id;
+                      const routeParts = [
+                        rule.targetShellId,
+                        rule.targetAreaId,
+                        rule.loadComponentId,
+                      ].filter(Boolean);
+                      return (
+                        <div
+                          key={rule.id}
+                          ref={dragItem.ref}
+                          data-dragging={dragItem['data-dragging']}
+                          data-nav-rule-card={rule.id}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => setDrawerTarget({ kind: 'nav', id: rule.id })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setDrawerTarget({ kind: 'nav', id: rule.id });
                             }
-                            className="qs-input !py-1 !text-xs font-medium"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateProject((prev) => ({
-                                ...prev,
-                                shells: prev.shells.map((s) =>
-                                  s.id === selectedShell.id
-                                    ? { ...s, navRules: s.navRules.filter((r) => r.id !== rule.id) }
-                                    : s,
-                                ),
-                              }))
-                            }
-                            className="qs-btn qs-btn-danger !p-1"
-                            aria-label="Delete rule"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 min-w-0">
-                          <Select
-                            ariaLabel="Target shell"
-                            size="xs"
-                            value={rule.targetShellId ?? ''}
-                            placeholder="Target Shell..."
-                            onChange={(val) =>
-                              updateProject((prev) => ({
-                                ...prev,
-                                shells: prev.shells.map((s) =>
-                                  s.id === selectedShell.id
-                                    ? {
-                                        ...s,
-                                        navRules: s.navRules.map((r) =>
-                                          r.id === rule.id
-                                            ? { ...r, targetShellId: val || undefined }
-                                            : r,
-                                        ),
-                                      }
-                                    : s,
-                                ),
-                              }))
-                            }
-                            options={[
-                              { value: '', label: 'Target Shell...' },
-                              ...project.shells.map((sh) => ({
-                                value: sh.id,
-                                label: `${sh.title} (${sh.id})`,
-                              })),
-                            ]}
-                          />
-                          <Select
-                            ariaLabel="Target area"
-                            size="xs"
-                            value={rule.targetAreaId ?? ''}
-                            placeholder="Target Area..."
-                            onChange={(val) =>
-                              updateProject((prev) => ({
-                                ...prev,
-                                shells: prev.shells.map((s) =>
-                                  s.id === selectedShell.id
-                                    ? {
-                                        ...s,
-                                        navRules: s.navRules.map((r) =>
-                                          r.id === rule.id
-                                            ? { ...r, targetAreaId: val || undefined }
-                                            : r,
-                                        ),
-                                      }
-                                    : s,
-                                ),
-                              }))
-                            }
-                            options={[
-                              { value: '', label: 'Target Area...' },
-                              ...allAreas.map((a) => ({
-                                value: a.id,
-                                label: `${a.label} (${a.id})`,
-                              })),
-                            ]}
-                          />
-                          <Select
-                            ariaLabel="Load component"
-                            size="xs"
-                            value={rule.loadComponentId ?? ''}
-                            placeholder="Load Component..."
-                            onChange={(val) =>
-                              updateProject((prev) => ({
-                                ...prev,
-                                shells: prev.shells.map((s) =>
-                                  s.id === selectedShell.id
-                                    ? {
-                                        ...s,
-                                        navRules: s.navRules.map((r) =>
-                                          r.id === rule.id
-                                            ? { ...r, loadComponentId: val || undefined }
-                                            : r,
-                                        ),
-                                      }
-                                    : s,
-                                ),
-                              }))
-                            }
-                            options={[
-                              { value: '', label: 'Load Component...' },
-                              ...project.components.map((c) => ({
-                                value: c.id,
-                                label: `${c.title} (${c.id})`,
-                              })),
-                            ]}
+                          }}
+                          className={`group flex items-start gap-2 rounded-lg border p-2.5 cursor-pointer transition-colors min-w-0 ${
+                            isActive
+                              ? 'border-sky-400 bg-sky-500/10 ring-1 ring-sky-400/50'
+                              : 'qs-border-subtle qs-surface-2/40 hover:border-sky-500/50 hover:bg-sky-500/5'
+                          } ${dragItem.className}`}
+                        >
+                          <DragHandle {...navReorder.getHandleProps(rule.id, idx)} className="mt-0.5" />
+                          <div className="flex-1 min-w-0 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              <span className="text-xs font-semibold truncate">{rule.trigger || 'Untitled Rule'}</span>
+                              {routeParts.length > 0 && (
+                                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded qs-bg border qs-border-subtle text-sky-600 dark:text-sky-300">
+                                  → {routeParts.join(' / ')}
+                                </span>
+                              )}
+                            </div>
+                            {rule.roleIds.length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {rule.roleIds.map((rid) => (
+                                  <EntityBadge key={rid} id={rid} />
+                                ))}
+                              </div>
+                            )}
+                            {rule.notes?.trim() ? (
+                              <div className="text-xs leading-relaxed min-w-0">
+                                <MentionText text={rule.notes} />
+                              </div>
+                            ) : (
+                              <div className="text-[11px] italic qs-muted">Click to edit target route &amp; notes</div>
+                            )}
+                          </div>
+                          <Pencil
+                            aria-hidden="true"
+                            className={`w-3.5 h-3.5 mt-0.5 shrink-0 qs-muted transition-opacity ${
+                              isActive ? 'opacity-100 text-sky-400' : 'opacity-40 group-hover:opacity-100 group-hover:text-sky-400'
+                            }`}
                           />
                         </div>
-
-                        <MultiLinkPicker
-                          selectedIds={rule.roleIds}
-                          options={roleOptions}
-                          placeholder="Restrict role"
-                          onChange={(ids) =>
-                            updateProject((prev) => ({
-                              ...prev,
-                              shells: prev.shells.map((s) =>
-                                s.id === selectedShell.id
-                                  ? {
-                                      ...s,
-                                      navRules: s.navRules.map((r) =>
-                                        r.id === rule.id ? { ...r, roleIds: ids } : r,
-                                      ),
-                                    }
-                                  : s,
-                              ),
-                            }))
-                          }
-                        />
-                        <MentionTextarea
-                          rows={1}
-                          placeholder="Notes..."
-                          value={rule.notes ?? ''}
-                          onChange={(val) =>
-                            updateProject(
-                              (prev) => ({
-                                ...prev,
-                                shells: prev.shells.map((s) =>
-                                  s.id === selectedShell.id
-                                    ? {
-                                        ...s,
-                                        navRules: s.navRules.map((r) =>
-                                          r.id === rule.id ? { ...r, notes: val } : r,
-                                        ),
-                                      }
-                                    : s,
-                                ),
-                              }),
-                              { coalesceKey: `nav-note:${rule.id}` },
-                            )
-                          }
-                        />
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>
@@ -732,6 +643,243 @@ export const ShellDesigner: React.FC = () => {
           </aside>
         </>
       )}
+
+      <EditorDrawer
+        open={Boolean(selectedShell && drawerTarget?.kind === 'desc')}
+        onClose={() => setDrawerTarget(null)}
+        eyebrow={selectedShell?.title ?? 'Shell'}
+        title="Shell Description"
+        badgeId={selectedShell?.id}
+      >
+        {selectedShell && (
+          <div className="space-y-1.5">
+            <label
+              htmlFor="drawer-shell-desc"
+              className="text-[11px] font-semibold uppercase tracking-wider qs-muted block"
+            >
+              Description
+            </label>
+            <MentionTextarea
+              id="drawer-shell-desc"
+              ariaLabel="Shell description"
+              rows={6}
+              autoFocus
+              value={selectedShell.description}
+              placeholder="Describe this layout shell (supports @ID mentions)..."
+              onChange={(val) =>
+                updateProject(
+                  (prev) => ({
+                    ...prev,
+                    shells: prev.shells.map((s) =>
+                      s.id === selectedShell.id ? { ...s, description: val } : s,
+                    ),
+                  }),
+                  { coalesceKey: `shl-desc:${selectedShell.id}` },
+                )
+              }
+            />
+          </div>
+        )}
+      </EditorDrawer>
+
+      <EditorDrawer
+        open={Boolean(selectedShell && activeNavRule)}
+        onClose={() => setDrawerTarget(null)}
+        eyebrow={selectedShell ? `${selectedShell.id} · Navigation Rule` : 'Navigation Rule'}
+        title={activeNavRule?.trigger || 'Edit Rule'}
+        onDelete={activeNavRule ? () => deleteNavRule(activeNavRule.id) : undefined}
+        deleteLabel="Delete rule"
+        onAddAnother={addNavRule}
+        addAnotherLabel="Add Rule"
+      >
+        {selectedShell && activeNavRule && (
+          <>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="drawer-nav-trigger"
+                className="text-[11px] font-semibold uppercase tracking-wider qs-muted block"
+              >
+                Trigger
+              </label>
+              <input
+                id="drawer-nav-trigger"
+                type="text"
+                autoFocus
+                placeholder="Trigger (e.g. On app launch)"
+                value={activeNavRule.trigger}
+                onChange={(e) =>
+                  updateProject(
+                    (prev) => ({
+                      ...prev,
+                      shells: prev.shells.map((s) =>
+                        s.id === selectedShell.id
+                          ? {
+                              ...s,
+                              navRules: s.navRules.map((r) =>
+                                r.id === activeNavRule.id ? { ...r, trigger: e.target.value } : r,
+                              ),
+                            }
+                          : s,
+                      ),
+                    }),
+                    { coalesceKey: `nav-trig:${activeNavRule.id}` },
+                  )
+                }
+                className="qs-input font-medium"
+              />
+            </div>
+
+            <div className="space-y-2.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted block">
+                Target Route
+              </span>
+              <Select
+                ariaLabel="Target shell"
+                value={activeNavRule.targetShellId ?? ''}
+                placeholder="Target Shell..."
+                onChange={(val) =>
+                  updateProject((prev) => ({
+                    ...prev,
+                    shells: prev.shells.map((s) =>
+                      s.id === selectedShell.id
+                        ? {
+                            ...s,
+                            navRules: s.navRules.map((r) =>
+                              r.id === activeNavRule.id
+                                ? { ...r, targetShellId: val || undefined }
+                                : r,
+                            ),
+                          }
+                        : s,
+                    ),
+                  }))
+                }
+                options={[
+                  { value: '', label: 'Target Shell...' },
+                  ...project.shells.map((sh) => ({
+                    value: sh.id,
+                    label: `${sh.title} (${sh.id})`,
+                  })),
+                ]}
+              />
+              <Select
+                ariaLabel="Target area"
+                value={activeNavRule.targetAreaId ?? ''}
+                placeholder="Target Area..."
+                onChange={(val) =>
+                  updateProject((prev) => ({
+                    ...prev,
+                    shells: prev.shells.map((s) =>
+                      s.id === selectedShell.id
+                        ? {
+                            ...s,
+                            navRules: s.navRules.map((r) =>
+                              r.id === activeNavRule.id
+                                ? { ...r, targetAreaId: val || undefined }
+                                : r,
+                            ),
+                          }
+                        : s,
+                    ),
+                  }))
+                }
+                options={[
+                  { value: '', label: 'Target Area...' },
+                  ...allAreas.map((a) => ({
+                    value: a.id,
+                    label: `${a.label} (${a.id})`,
+                  })),
+                ]}
+              />
+              <Select
+                ariaLabel="Load component"
+                value={activeNavRule.loadComponentId ?? ''}
+                placeholder="Load Component..."
+                onChange={(val) =>
+                  updateProject((prev) => ({
+                    ...prev,
+                    shells: prev.shells.map((s) =>
+                      s.id === selectedShell.id
+                        ? {
+                            ...s,
+                            navRules: s.navRules.map((r) =>
+                              r.id === activeNavRule.id
+                                ? { ...r, loadComponentId: val || undefined }
+                                : r,
+                            ),
+                          }
+                        : s,
+                    ),
+                  }))
+                }
+                options={[
+                  { value: '', label: 'Load Component...' },
+                  ...project.components.map((c) => ({
+                    value: c.id,
+                    label: `${c.title} (${c.id})`,
+                  })),
+                ]}
+              />
+            </div>
+
+            <MultiLinkPicker
+              label="Restrict Role"
+              selectedIds={activeNavRule.roleIds}
+              options={roleOptions}
+              placeholder="Restrict role"
+              onChange={(ids) =>
+                updateProject((prev) => ({
+                  ...prev,
+                  shells: prev.shells.map((s) =>
+                    s.id === selectedShell.id
+                      ? {
+                          ...s,
+                          navRules: s.navRules.map((r) =>
+                            r.id === activeNavRule.id ? { ...r, roleIds: ids } : r,
+                          ),
+                        }
+                      : s,
+                  ),
+                }))
+              }
+            />
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="drawer-nav-notes"
+                className="text-[11px] font-semibold uppercase tracking-wider qs-muted block"
+              >
+                Notes
+              </label>
+              <MentionTextarea
+                id="drawer-nav-notes"
+                ariaLabel="Navigation rule notes"
+                rows={5}
+                placeholder="Notes (supports @ID mentions)..."
+                value={activeNavRule.notes ?? ''}
+                onChange={(val) =>
+                  updateProject(
+                    (prev) => ({
+                      ...prev,
+                      shells: prev.shells.map((s) =>
+                        s.id === selectedShell.id
+                          ? {
+                              ...s,
+                              navRules: s.navRules.map((r) =>
+                                r.id === activeNavRule.id ? { ...r, notes: val } : r,
+                              ),
+                            }
+                          : s,
+                      ),
+                    }),
+                    { coalesceKey: `nav-note:${activeNavRule.id}` },
+                  )
+                }
+              />
+            </div>
+          </>
+        )}
+      </EditorDrawer>
 
       <SafeDeleteModal
         entityId={pendingDeleteId}

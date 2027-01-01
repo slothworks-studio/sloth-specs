@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 
@@ -129,13 +130,25 @@ async function main() {
     `Missing ${PWA_DIR}/downloads/sloth-specs.html`,
   );
 
-  const browser = await chromium.launch({
-    executablePath: fs.existsSync(CHROMIUM_EXEC) ? CHROMIUM_EXEC : undefined,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
-  });
+  const xdgBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sloth-specs-e2e-xdg-'));
+  const xdgConfigHome = path.join(xdgBaseDir, 'config');
+  const xdgCacheHome = path.join(xdgBaseDir, 'cache');
+  fs.mkdirSync(xdgConfigHome, { recursive: true });
+  fs.mkdirSync(xdgCacheHome, { recursive: true });
 
   try {
+    const browser = await chromium.launch({
+      executablePath: fs.existsSync(CHROMIUM_EXEC) ? CHROMIUM_EXEC : undefined,
+      headless: true,
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+      env: {
+        ...process.env,
+        XDG_CONFIG_HOME: xdgConfigHome,
+        XDG_CACHE_HOME: xdgCacheHome,
+      },
+    });
+
+    try {
     // --- 1. Single-file offline file:// test ---
     console.log('1) Testing single-file build via file:// ...');
     const sfContext = await browser.newContext({ viewport: { width: 1366, height: 900 } });
@@ -236,32 +249,57 @@ async function main() {
       await page.getByRole('button', { name: 'Remove ESP32-S3' }).click();
       console.log(`  OK: Flexible bulleted Tech Stack & styled dark-mode Select (${listboxBg}) verified`);
 
-      // Verify flexible bulleted Cross-Cutting Concerns in Overview + styled custom Select dropdown
-      await page.getByRole('combobox', { name: 'New cross-cutting concern category' }).click();
-      const crossListbox = page.getByRole('listbox', { name: 'New cross-cutting concern category' });
+      // Verify read-only cards on Overview (zero open textareas) + Cross-Cutting Concerns drawer edit/remove
+      assert.equal(await page.locator('textarea:visible').count(), 0, 'Expected zero visible <textarea> boxes on Overview before opening drawer');
+      await page.getByRole('button', { name: 'Edit project summary' }).click();
+      await page.getByTestId('editor-drawer').waitFor({ state: 'visible' });
+      assert.ok((await page.getByTestId('editor-drawer').locator('textarea:visible').count()) === 1, 'Expected auto-growing textarea inside summary drawer');
+      await page.keyboard.press('Escape');
+      await page.getByTestId('editor-drawer').waitFor({ state: 'hidden' });
+
+      await page.getByRole('button', { name: 'Add Concern' }).click();
+      const cccDrawer = page.getByTestId('editor-drawer');
+      await cccDrawer.waitFor({ state: 'visible' });
+      await cccDrawer.getByRole('combobox', { name: 'Cross-cutting concern category' }).click();
+      const crossListbox = page.getByRole('listbox', { name: 'Cross-cutting concern category' });
       await crossListbox.waitFor({ state: 'visible' });
       await crossListbox.getByRole('option', { name: 'Logging & Observability' }).click();
-      await page.getByLabel('New cross-cutting concern details').fill('Emit structured JSON logs for @RES-02 calls.');
-      await page.locator('section', { hasText: 'Cross-Cutting Concerns' }).getByRole('button', { name: 'Add', exact: true }).click();
-      await page.getByRole('button', { name: /Remove Logging & Observability/ }).waitFor({ state: 'visible' });
-      await page.getByRole('button', { name: /Remove Logging & Observability/ }).click();
-      console.log('  OK: Flexible bulleted Cross-Cutting Concerns add/remove verified');
+      await cccDrawer.getByLabel('Cross-cutting concern details').fill('Emit structured JSON logs for @RES-02 calls.');
+      await cccDrawer.getByRole('button', { name: 'Close editor' }).click();
+      await cccDrawer.waitFor({ state: 'hidden' });
+      const cccCard = page.locator('[data-ccc-card]').filter({ hasText: 'Logging & Observability' });
+      await cccCard.waitFor({ state: 'visible' });
+      await cccCard.click();
+      await cccDrawer.waitFor({ state: 'visible' });
+      await cccDrawer.getByRole('button', { name: /Remove Logging & Observability/ }).click();
+      await cccDrawer.waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('[data-ccc-card]').filter({ hasText: 'Logging & Observability' }).count(), 0);
+      console.log('  OK: Read-only Overview cards, Summary drawer & Cross-Cutting Concerns drawer add/edit/remove verified');
 
       await assertNoOverlaps(page, 'Overview');
 
-      // Terminology standalone two-column table view
+      // Terminology standalone read-only two-column table view + EditorDrawer
       await page.locator('aside nav').getByRole('button', { name: /Terminology/ }).click();
       await page.getByRole('heading', { name: 'Terminology' }).waitFor({ state: 'visible' });
       assert.equal(await page.locator('[data-terminology-row]').count(), 3, 'Expected 3 sample terminology rows');
+      assert.equal(await page.locator('[data-terminology-row] input, [data-terminology-row] textarea').count(), 0, 'Expected read-only Terminology rows without inline inputs');
       await page.getByRole('button', { name: 'Add Term' }).first().click();
+      const termDrawer = page.getByTestId('editor-drawer');
+      await termDrawer.waitFor({ state: 'visible' });
       assert.equal(await page.locator('[data-terminology-row]').count(), 4, 'Expected 4 terminology rows after Add Term');
-      const lastTermRow = page.locator('[data-terminology-row]').last();
-      await lastTermRow.getByLabel('Term', { exact: true }).fill('RSSI');
-      await lastTermRow.getByLabel('Meaning', { exact: true }).fill('Received signal strength indicator in dBm.');
+      await termDrawer.getByLabel('Term', { exact: true }).fill('RSSI');
+      await termDrawer.getByLabel('Meaning', { exact: true }).fill('Received signal strength indicator in dBm.');
+      await termDrawer.getByRole('button', { name: 'Done', exact: true }).click();
+      await termDrawer.waitFor({ state: 'hidden' });
+      const rssiRow = page.locator('[data-terminology-row]').filter({ hasText: 'RSSI' });
+      await rssiRow.waitFor({ state: 'visible' });
       await assertNoOverlaps(page, 'Terminology');
-      await lastTermRow.getByRole('button', { name: 'Delete term' }).click();
+      await rssiRow.click();
+      await termDrawer.waitFor({ state: 'visible' });
+      await termDrawer.getByRole('button', { name: 'Delete term' }).click();
+      await termDrawer.waitFor({ state: 'hidden' });
       assert.equal(await page.locator('[data-terminology-row]').count(), 3, 'Expected 3 terminology rows after delete');
-      console.log('  OK: Terminology two-column table add/edit/delete verified');
+      console.log('  OK: Terminology read-only table & EditorDrawer add/edit/delete verified');
 
       // System Graph view (full overview graph + Assets/Design Rules OFF by default + toggle ON + Edit jump)
       await page.locator('aside nav').getByRole('button', { name: /System Graph/ }).click();
@@ -320,6 +358,8 @@ async function main() {
       await page.locator('aside nav').getByRole('button', { name: /Features/ }).click();
       await page.waitForTimeout(150);
       assert.equal(await page.getByTestId('requirement-inspector').count(), 0, 'Expected requirement inspector closed initially');
+      assert.ok((await page.locator('[data-req-row="REQ-01.1"] [data-drag-handle]').count()) === 1, 'Expected drag handle on requirement row');
+      assert.equal(await page.getByRole('button', { name: 'Move requirement up' }).count(), 0, 'Expected no up/down arrow reorder buttons in Features');
       await page.getByRole('button', { name: 'Group by Tag' }).click();
       await page.locator('[data-req-row="REQ-01.1"]').click();
       await page.getByTestId('requirement-inspector').waitFor({ state: 'visible' });
@@ -335,11 +375,12 @@ async function main() {
       await assertNoOverlaps(page, 'Features + Requirement Inspector (1024x768)');
       await page.setViewportSize({ width: 1440, height: 960 });
       await page.waitForTimeout(120);
-      // Click human-first @SCH-02 mention chip inside inspector / feature description
+      // Click human-first @SCH-02 mention chip inside read-only feature description card (must jump without opening drawer)
       await page.getByRole('button', { name: /@SCH-02/ }).first().click();
       await page.waitForTimeout(150);
+      assert.equal(await page.getByTestId('editor-drawer').count(), 0, 'Expected @SCH-02 chip click not to open EditorDrawer');
       assert.equal(await page.getByLabel('Schema title').inputValue(), 'SensorNode');
-      console.log('  OK: 3-pane Features/Requirements inspector, tags/grouping & @SCH-02 jump verified');
+      console.log('  OK: 3-pane Features/Requirements inspector, drag handles & @SCH-02 jump verified');
 
       // UI/UX -> Shells equal-square check on sm, md, lg
       await page.locator('aside nav').getByRole('button', { name: /UI \/ UX/ }).click();
@@ -414,6 +455,10 @@ async function main() {
       await page.getByRole('button', { name: 'CSS Variables' }).click();
       await assertNoOverlaps(page, 'Design (Tokens)');
       await page.getByRole('button', { name: /Rules/ }).click();
+      await page.locator('[data-rule-card]').first().click();
+      await page.getByTestId('editor-drawer').waitFor({ state: 'visible' });
+      await page.keyboard.press('Escape');
+      await page.getByTestId('editor-drawer').waitFor({ state: 'hidden' });
       await assertNoOverlaps(page, 'Design (Rules)');
       await page.getByRole('button', { name: /Assets/ }).click();
       await page.locator('input[type="file"][accept*=".svg"]').setInputFiles({
@@ -496,8 +541,11 @@ async function main() {
     } finally {
       server.close();
     }
+    } finally {
+      await browser.close();
+    }
   } finally {
-    await browser.close();
+    fs.rmSync(xdgBaseDir, { recursive: true, force: true });
   }
   console.log('ALL E2E CHECKS PASSED');
 }

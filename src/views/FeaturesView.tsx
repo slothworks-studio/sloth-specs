@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Plus, Tag, Trash2, X } from 'lucide-react';
+import { Plus, Tag, Trash2, X } from 'lucide-react';
 import { useProjectStore } from '../store/ProjectStoreContext';
 import type { FeatureDef } from '../model/types';
 import { nextId, nextReqId } from '../model/ids';
@@ -9,6 +9,9 @@ import { MultiLinkPicker, type LinkOption } from '../components/common/MultiLink
 import { BacklinksPanel } from '../components/common/BacklinksPanel';
 import { SafeDeleteModal } from '../components/common/SafeDeleteModal';
 import { Select } from '../components/common/Select';
+import { EditorDrawer } from '../components/common/EditorDrawer';
+import { ReadOnlyTextCard } from '../components/common/ReadOnlyTextCard';
+import { arrayMove, DragHandle, usePointerReorder } from '../components/common/usePointerReorder';
 
 const PRIORITY_META: Record<FeatureDef['priority'], { label: string; style: string }> = {
   must: {
@@ -31,6 +34,7 @@ export const FeaturesView: React.FC = () => {
   const [tagFilter, setTagFilter] = useState<string>('__ALL__');
   const [groupByTag, setGroupByTag] = useState(false);
   const [newTagInput, setNewTagInput] = useState('');
+  const [descDrawerOpen, setDescDrawerOpen] = useState(false);
 
   const selected = useMemo(
     () => project.features.find((f) => f.id === selectedIds.featureId) ?? project.features[0] ?? null,
@@ -213,22 +217,22 @@ export const FeaturesView: React.FC = () => {
     }
   };
 
-  const moveReq = (reqId: string, dir: -1 | 1) => {
-    if (!selected) return;
-    updateProject((prev) => ({
-      ...prev,
-      features: prev.features.map((f) => {
-        if (f.id !== selected.id) return f;
-        const idx = f.requirements.findIndex((r) => r.id === reqId);
-        const target = idx + dir;
-        if (idx < 0 || target < 0 || target >= f.requirements.length) return f;
-        const nextReqs = [...f.requirements];
-        const [item] = nextReqs.splice(idx, 1);
-        nextReqs.splice(target, 0, item);
-        return { ...f, requirements: nextReqs };
-      }),
-    }));
-  };
+  const reorderDisabled = groupByTag || tagFilter !== '__ALL__';
+  const reqReorder = usePointerReorder(
+    (selected?.requirements ?? []).map((r) => r.id),
+    (from, to) => {
+      if (!selected) return;
+      updateProject((prev) => ({
+        ...prev,
+        features: prev.features.map((f) =>
+          f.id === selected.id
+            ? { ...f, requirements: arrayMove(f.requirements, from, to) }
+            : f,
+        ),
+      }));
+    },
+    reorderDisabled,
+  );
 
   const updateReqTags = (reqId: string, nextTags: string[]) => {
     if (!selected) return;
@@ -285,6 +289,7 @@ export const FeaturesView: React.FC = () => {
   const renderRequirementRow = (req: FeatureDef['requirements'][number]) => {
     if (!selected) return null;
     const fullIdx = selected.requirements.findIndex((r) => r.id === req.id);
+    const dragItem = reqReorder.getItemProps(req.id, fullIdx);
     const isSelected = selectedReq?.id === req.id;
     const summaryParts = formatReqSummary(req);
     const unlinked = req.componentIds.length === 0 && req.resourceRefs.length === 0;
@@ -293,82 +298,73 @@ export const FeaturesView: React.FC = () => {
     return (
       <div
         key={req.id}
+        ref={dragItem.ref}
+        data-dragging={dragItem['data-dragging']}
         role="button"
         tabIndex={0}
         data-req-row={req.id}
-        onClick={() => setSelectedId('highlightReqId', req.id)}
+        onClick={() => {
+          setDescDrawerOpen(false);
+          setSelectedId('highlightReqId', req.id);
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
+            setDescDrawerOpen(false);
             setSelectedId('highlightReqId', req.id);
           }
         }}
-        className={`rounded-lg border p-3 text-left transition-colors cursor-pointer min-w-0 space-y-2 ${
+        className={`rounded-lg border p-3 text-left transition-colors cursor-pointer min-w-0 flex items-start gap-2 ${
           isSelected
             ? 'border-emerald-400 bg-emerald-500/10 ring-1 ring-emerald-400/50'
             : 'qs-border-subtle qs-surface-2/40 hover:border-cyan-500/40'
-        }`}
+        } ${dragItem.className}`}
       >
-        <div className="text-sm leading-snug min-w-0">
-          {req.text.trim() ? (
-            <MentionText text={req.text} />
-          ) : (
-            <span className="italic qs-muted">Untitled requirement — click to edit</span>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            <EntityBadge id={req.id} idOnly />
-            {tags.map((tag) => (
-              <span
-                key={tag}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-500/15 border qs-border-subtle text-[10px] font-medium"
-              >
-                <Tag className="w-2.5 h-2.5 opacity-60" />
-                {tag}
-              </span>
-            ))}
-            {summaryParts.length > 0 ? (
-              <span className="text-[11px] qs-muted">{summaryParts.join(' · ')}</span>
-            ) : null}
-            {unlinked && (
-              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300">
-                Needs UI or Resource
-              </span>
+        <DragHandle {...reqReorder.getHandleProps(req.id, fullIdx)} className="mt-0.5" />
+        <div className="flex-1 min-w-0 space-y-2">
+          <div className="text-sm leading-snug min-w-0">
+            {req.text.trim() ? (
+              <MentionText text={req.text} />
+            ) : (
+              <span className="italic qs-muted">Untitled requirement — click to edit</span>
             )}
           </div>
 
-          <div
-            className="flex items-center gap-1 shrink-0"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              disabled={fullIdx <= 0}
-              onClick={() => moveReq(req.id, -1)}
-              className="qs-btn !p-1"
-              aria-label="Move requirement up"
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <EntityBadge id={req.id} idOnly />
+              {tags.map((tag) => (
+                <span
+                  key={tag}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-500/15 border qs-border-subtle text-[10px] font-medium"
+                >
+                  <Tag className="w-2.5 h-2.5 opacity-60" />
+                  {tag}
+                </span>
+              ))}
+              {summaryParts.length > 0 ? (
+                <span className="text-[11px] qs-muted">{summaryParts.join(' · ')}</span>
+              ) : null}
+              {unlinked && (
+                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                  Needs UI or Resource
+                </span>
+              )}
+            </div>
+
+            <div
+              className="flex items-center gap-1 shrink-0"
+              onClick={(e) => e.stopPropagation()}
             >
-              <ArrowUp className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              disabled={fullIdx < 0 || fullIdx >= selected.requirements.length - 1}
-              onClick={() => moveReq(req.id, 1)}
-              className="qs-btn !p-1"
-              aria-label="Move requirement down"
-            >
-              <ArrowDown className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => deleteRequirement(req.id)}
-              className="qs-btn qs-btn-danger !p-1"
-              aria-label={`Delete ${req.id}`}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+              <button
+                type="button"
+                onClick={() => deleteRequirement(req.id)}
+                className="qs-btn qs-btn-danger !p-1"
+                aria-label={`Delete ${req.id}`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -554,25 +550,19 @@ export const FeaturesView: React.FC = () => {
               </div>
             )}
 
-            <div className="space-y-1 min-w-0">
-              <span className="text-xs font-semibold uppercase tracking-wider qs-muted">
+            <div className="space-y-1.5 min-w-0">
+              <span className="text-xs font-semibold uppercase tracking-wider qs-muted block">
                 Description
               </span>
-              <MentionTextarea
-                rows={2}
-                placeholder="Summarize what this feature does. Type @ to mention schemas, roles, or resources..."
-                value={selected.description}
-                onChange={(val) =>
-                  updateProject(
-                    (prev) => ({
-                      ...prev,
-                      features: prev.features.map((f) =>
-                        f.id === selected.id ? { ...f, description: val } : f,
-                      ),
-                    }),
-                    { coalesceKey: `feat-desc:${selected.id}` },
-                  )
-                }
+              <ReadOnlyTextCard
+                ariaLabel="Edit feature description"
+                text={selected.description}
+                active={descDrawerOpen}
+                placeholder="Click to summarize what this feature does (supports @ID mentions)..."
+                onClick={() => {
+                  setSelectedId('highlightReqId', null);
+                  setDescDrawerOpen(true);
+                }}
               />
             </div>
 
@@ -949,6 +939,44 @@ export const FeaturesView: React.FC = () => {
           <BacklinksPanel entityId={selectedReq.id} />
         </aside>
       )}
+
+      <EditorDrawer
+        open={Boolean(selected && descDrawerOpen)}
+        onClose={() => setDescDrawerOpen(false)}
+        eyebrow={selected?.title ?? 'Feature'}
+        title="Feature Description"
+        badgeId={selected?.id}
+      >
+        {selected && (
+          <div className="space-y-1.5">
+            <label
+              htmlFor="drawer-feature-desc"
+              className="text-[11px] font-semibold uppercase tracking-wider qs-muted block"
+            >
+              Description
+            </label>
+            <MentionTextarea
+              id="drawer-feature-desc"
+              ariaLabel="Feature description"
+              rows={7}
+              autoFocus
+              placeholder="Summarize what this feature does. Type @ to mention schemas, roles, or resources..."
+              value={selected.description}
+              onChange={(val) =>
+                updateProject(
+                  (prev) => ({
+                    ...prev,
+                    features: prev.features.map((f) =>
+                      f.id === selected.id ? { ...f, description: val } : f,
+                    ),
+                  }),
+                  { coalesceKey: `feat-desc:${selected.id}` },
+                )
+              }
+            />
+          </div>
+        )}
+      </EditorDrawer>
 
       <SafeDeleteModal
         entityId={pendingDeleteId}

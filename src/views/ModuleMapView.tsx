@@ -10,11 +10,18 @@ import { MultiLinkPicker, type LinkOption } from '../components/common/MultiLink
 import { BacklinksPanel } from '../components/common/BacklinksPanel';
 import { SafeDeleteModal } from '../components/common/SafeDeleteModal';
 import { Select } from '../components/common/Select';
+import { EditorDrawer } from '../components/common/EditorDrawer';
+import { ReadOnlyTextCard } from '../components/common/ReadOnlyTextCard';
 
 export const ModuleMapView: React.FC = () => {
   const { project, updateProject } = useProjectStore();
   const [trayOpen, setTrayOpen] = useState(true);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [editingModuleId, setEditingModuleId] = useState<string | null>(null);
+
+  const editingModule = editingModuleId
+    ? project.modules.find((m) => m.id === editingModuleId) ?? null
+    : null;
 
   const featureOptions: LinkOption[] = useMemo(
     () => project.features.map((f) => ({ id: f.id, label: f.title })),
@@ -117,6 +124,7 @@ export const ModuleMapView: React.FC = () => {
       ...prev,
       modules: prev.modules.filter((m) => m.id !== pendingDeleteId),
     }));
+    if (editingModuleId === pendingDeleteId) setEditingModuleId(null);
     setPendingDeleteId(null);
   };
 
@@ -286,29 +294,28 @@ export const ModuleMapView: React.FC = () => {
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div className="space-y-1 min-w-0">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted">
+                  <div className="space-y-1.5 min-w-0">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted block">
                       Description
                     </span>
-                    <MentionTextarea
-                      rows={2}
-                      value={mod.description}
-                      onChange={(val) =>
-                        updateModule(mod.id, { description: val }, `mod-desc:${mod.id}`)
-                      }
+                    <ReadOnlyTextCard
+                      ariaLabel={`Edit ${mod.title} description`}
+                      text={mod.description}
+                      active={editingModuleId === mod.id}
+                      placeholder="Click to describe this module..."
+                      onClick={() => setEditingModuleId(mod.id)}
                     />
                   </div>
-                  <div className="space-y-1 min-w-0">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted">
+                  <div className="space-y-1.5 min-w-0">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted block">
                       Does NOT Own
                     </span>
-                    <MentionTextarea
-                      rows={2}
-                      value={mod.doesNotOwn ?? ''}
-                      placeholder="Explicit out-of-scope responsibilities..."
-                      onChange={(val) =>
-                        updateModule(mod.id, { doesNotOwn: val }, `mod-not:${mod.id}`)
-                      }
+                    <ReadOnlyTextCard
+                      ariaLabel={`Edit ${mod.title} boundaries`}
+                      text={mod.doesNotOwn ?? ''}
+                      active={editingModuleId === mod.id}
+                      placeholder="Click to define out-of-scope responsibilities..."
+                      onClick={() => setEditingModuleId(mod.id)}
                     />
                   </div>
                 </div>
@@ -440,6 +447,56 @@ export const ModuleMapView: React.FC = () => {
           })}
         </div>
       )}
+
+      <EditorDrawer
+        open={editingModule !== null}
+        onClose={() => setEditingModuleId(null)}
+        eyebrow="Module Boundaries"
+        title={editingModule?.title || 'Module'}
+        badgeId={editingModule?.id}
+      >
+        {editingModule && (
+          <>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="drawer-mod-desc"
+                className="text-[11px] font-semibold uppercase tracking-wider qs-muted block"
+              >
+                Description
+              </label>
+              <MentionTextarea
+                id="drawer-mod-desc"
+                ariaLabel="Module description"
+                rows={6}
+                autoFocus
+                value={editingModule.description}
+                placeholder="Describe what this module owns and runs (supports @ID mentions)..."
+                onChange={(val) =>
+                  updateModule(editingModule.id, { description: val }, `mod-desc:${editingModule.id}`)
+                }
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="drawer-mod-not"
+                className="text-[11px] font-semibold uppercase tracking-wider qs-muted block"
+              >
+                Does NOT Own
+              </label>
+              <MentionTextarea
+                id="drawer-mod-not"
+                ariaLabel="Module out-of-scope responsibilities"
+                rows={6}
+                value={editingModule.doesNotOwn ?? ''}
+                placeholder="Explicit out-of-scope responsibilities (supports @ID mentions)..."
+                onChange={(val) =>
+                  updateModule(editingModule.id, { doesNotOwn: val }, `mod-not:${editingModule.id}`)
+                }
+              />
+            </div>
+          </>
+        )}
+      </EditorDrawer>
 
       <SafeDeleteModal
         entityId={pendingDeleteId}

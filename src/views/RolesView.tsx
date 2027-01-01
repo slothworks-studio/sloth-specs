@@ -6,15 +6,31 @@ import { EntityBadge } from '../components/common/EntityBadge';
 import { MentionTextarea } from '../components/common/MentionInput';
 import { BacklinksPanel } from '../components/common/BacklinksPanel';
 import { SafeDeleteModal } from '../components/common/SafeDeleteModal';
+import { EditorDrawer } from '../components/common/EditorDrawer';
+import { ReadOnlyTextCard } from '../components/common/ReadOnlyTextCard';
+
+type RoleFieldKey = 'relationship' | 'goals' | 'permissions' | 'outOfScope';
+
+const ROLE_FIELDS: ReadonlyArray<readonly [RoleFieldKey, string, string]> = [
+  ['relationship', 'Relationship to System', 'How does this role interact with the product?'],
+  ['goals', 'Goals', 'What outcomes is this role trying to achieve?'],
+  ['permissions', 'Permissions (Can Do)', 'Actions, screens, and data this role may access.'],
+  ['outOfScope', 'Out of Scope (Cannot Do)', 'Explicit boundaries and restrictions.'],
+];
 
 export const RolesView: React.FC = () => {
   const { project, updateProject, selectedIds, setSelectedId } = useProjectStore();
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [editingField, setEditingField] = useState<RoleFieldKey | null>(null);
 
   const selected = useMemo(
     () => project.roles.find((r) => r.id === selectedIds.roleId) ?? project.roles[0] ?? null,
     [project.roles, selectedIds.roleId],
   );
+
+  const activeFieldMeta = editingField
+    ? ROLE_FIELDS.find(([key]) => key === editingField) ?? null
+    : null;
 
   const addRole = () => {
     updateProject((prev) => {
@@ -37,7 +53,10 @@ export const RolesView: React.FC = () => {
       ...prev,
       roles: prev.roles.filter((r) => r.id !== pendingDeleteId),
     }));
-    if (selected?.id === pendingDeleteId) setSelectedId('roleId', null);
+    if (selected?.id === pendingDeleteId) {
+      setSelectedId('roleId', null);
+      setEditingField(null);
+    }
     setPendingDeleteId(null);
   };
 
@@ -111,39 +130,65 @@ export const RolesView: React.FC = () => {
               </button>
             </div>
 
-            {(
-              [
-                ['relationship', 'Relationship to System', 'How does this role interact with the product?'],
-                ['goals', 'Goals', 'What outcomes is this role trying to achieve?'],
-                ['permissions', 'Permissions (Can Do)', 'Actions, screens, and data this role may access.'],
-                ['outOfScope', 'Out of Scope (Cannot Do)', 'Explicit boundaries and restrictions.'],
-              ] as const
-            ).map(([field, label, placeholder]) => (
-              <div key={field} className="space-y-1">
-                <span className="text-xs font-semibold uppercase tracking-wider qs-muted">{label}</span>
-                <MentionTextarea
-                  rows={2}
-                  placeholder={placeholder}
-                  value={selected[field] ?? ''}
-                  onChange={(val) =>
-                    updateProject(
-                      (prev) => ({
-                        ...prev,
-                        roles: prev.roles.map((r) =>
-                          r.id === selected.id ? { ...r, [field]: val } : r,
-                        ),
-                      }),
-                      { coalesceKey: `role-${field}:${selected.id}` },
-                    )
-                  }
-                />
-              </div>
-            ))}
+            <div className="space-y-4">
+              {ROLE_FIELDS.map(([field, label, placeholder]) => (
+                <div key={field} className="space-y-1.5">
+                  <span className="text-xs font-semibold uppercase tracking-wider qs-muted block">
+                    {label}
+                  </span>
+                  <ReadOnlyTextCard
+                    ariaLabel={`Edit ${label}`}
+                    text={selected[field] ?? ''}
+                    placeholder={placeholder}
+                    active={editingField === field}
+                    onClick={() => setEditingField(field)}
+                  />
+                </div>
+              ))}
+            </div>
 
             <BacklinksPanel entityId={selected.id} />
           </div>
         )}
       </div>
+
+      <EditorDrawer
+        open={Boolean(selected && activeFieldMeta)}
+        onClose={() => setEditingField(null)}
+        eyebrow={selected?.title ?? 'Role'}
+        title={activeFieldMeta?.[1] ?? 'Edit Role Field'}
+        badgeId={selected?.id}
+      >
+        {selected && activeFieldMeta && (
+          <div className="space-y-1.5">
+            <label
+              htmlFor="drawer-role-field"
+              className="text-[11px] font-semibold uppercase tracking-wider qs-muted block"
+            >
+              {activeFieldMeta[1]}
+            </label>
+            <MentionTextarea
+              id="drawer-role-field"
+              ariaLabel={activeFieldMeta[1]}
+              rows={8}
+              autoFocus
+              placeholder={activeFieldMeta[2]}
+              value={selected[activeFieldMeta[0]] ?? ''}
+              onChange={(val) =>
+                updateProject(
+                  (prev) => ({
+                    ...prev,
+                    roles: prev.roles.map((r) =>
+                      r.id === selected.id ? { ...r, [activeFieldMeta[0]]: val } : r,
+                    ),
+                  }),
+                  { coalesceKey: `role-${activeFieldMeta[0]}:${selected.id}` },
+                )
+              }
+            />
+          </div>
+        )}
+      </EditorDrawer>
 
       <SafeDeleteModal
         entityId={pendingDeleteId}

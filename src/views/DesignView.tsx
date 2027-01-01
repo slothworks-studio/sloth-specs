@@ -1,13 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowDown,
-  ArrowUp,
   Check,
   Code2,
   Copy,
   Eye,
   ImagePlus,
+  Pencil,
   Plus,
   Sparkles,
   Trash2,
@@ -34,11 +33,13 @@ import {
   processUploadedAssetFile,
 } from '../engine/designSystem';
 import { EntityBadge } from '../components/common/EntityBadge';
-import { MentionInput, MentionTextarea } from '../components/common/MentionInput';
+import { MentionInput, MentionText, MentionTextarea } from '../components/common/MentionInput';
 import { BacklinksPanel } from '../components/common/BacklinksPanel';
 import { SafeDeleteModal } from '../components/common/SafeDeleteModal';
 import { Select } from '../components/common/Select';
 import { AssetLightbox } from '../components/common/AssetLightbox';
+import { EditorDrawer } from '../components/common/EditorDrawer';
+import { arrayMove, DragHandle, usePointerReorder } from '../components/common/usePointerReorder';
 
 const EMPTY_DS: DesignSystemDef = { colors: [], tokens: [], rules: [], assets: [] };
 
@@ -53,6 +54,7 @@ export const DesignView: React.FC = () => {
   const [dragOver, setDragOver] = useState(false);
   const [lightboxAsset, setLightboxAsset] = useState<DesignAsset | null>(null);
   const [customCategoryRows, setCustomCategoryRows] = useState<Record<string, boolean>>({});
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const primarySurfaceLight =
@@ -162,16 +164,27 @@ export const DesignView: React.FC = () => {
     pushToast('Added starter design tokens', 'success');
   };
 
-  const moveToken = (idx: number, dir: -1 | 1) => {
-    mutateDs((cur, counters) => {
-      const target = idx + dir;
-      if (target < 0 || target >= cur.tokens.length) return { counters, designSystem: cur };
-      const next = [...cur.tokens];
-      const [item] = next.splice(idx, 1);
-      next.splice(target, 0, item);
-      return { counters, designSystem: { ...cur, tokens: next } };
-    });
-  };
+  const tokenReorder = usePointerReorder(
+    ds.tokens.map((t) => t.id),
+    (from, to) =>
+      mutateDs((cur, counters) => ({
+        counters,
+        designSystem: { ...cur, tokens: arrayMove(cur.tokens, from, to) },
+      })),
+  );
+
+  const ruleReorder = usePointerReorder(
+    ds.rules.map((r) => r.id),
+    (from, to) =>
+      mutateDs((cur, counters) => ({
+        counters,
+        designSystem: { ...cur, rules: arrayMove(cur.rules, from, to) },
+      })),
+  );
+
+  const editingRule = editingRuleId
+    ? ds.rules.find((r) => r.id === editingRuleId) ?? null
+    : null;
 
   const copyCss = async () => {
     try {
@@ -193,6 +206,7 @@ export const DesignView: React.FC = () => {
   const addRule = () => {
     mutateDs((cur, counters) => {
       const next = nextId(counters, 'RULE');
+      setEditingRuleId(next.id);
       return {
         counters: next.counters,
         designSystem: {
@@ -200,17 +214,6 @@ export const DesignView: React.FC = () => {
           rules: [...cur.rules, { id: next.id, title: 'New Design Rule', category: 'Layout', text: '' }],
         },
       };
-    });
-  };
-
-  const moveRule = (idx: number, dir: -1 | 1) => {
-    mutateDs((cur, counters) => {
-      const target = idx + dir;
-      if (target < 0 || target >= cur.rules.length) return { counters, designSystem: cur };
-      const next = [...cur.rules];
-      const [item] = next.splice(idx, 1);
-      next.splice(target, 0, item);
-      return { counters, designSystem: { ...cur, rules: next } };
     });
   };
 
@@ -264,6 +267,7 @@ export const DesignView: React.FC = () => {
         return { counters, designSystem: { ...cur, tokens: cur.tokens.filter((t) => t.id !== pendingDelete.id) } };
       }
       if (pendingDelete.kind === 'rule') {
+        if (editingRuleId === pendingDelete.id) setEditingRuleId(null);
         return { counters, designSystem: { ...cur, rules: cur.rules.filter((r) => r.id !== pendingDelete.id) } };
       }
       return { counters, designSystem: { ...cur, assets: cur.assets.filter((a) => a.id !== pendingDelete.id) } };
@@ -594,27 +598,38 @@ export const DesignView: React.FC = () => {
                 <table className="w-full text-left border-collapse text-xs min-w-[700px]">
                   <thead>
                     <tr className="border-b qs-border-subtle qs-surface-2/60 text-[11px] uppercase tracking-wider qs-muted">
-                      <th className="py-2 pl-4 pr-2 w-48">Token Name</th>
+                      <th className="py-2 pl-3 pr-1 w-9" aria-label="Reorder" />
+                      <th className="py-2 px-2 w-48">Token Name</th>
                       <th className="py-2 px-2 w-52">Category</th>
                       <th className="py-2 px-2 w-48">Value</th>
                       <th className="py-2 px-2">Notes</th>
-                      <th className="py-2 pl-2 pr-3 w-28 text-right">Actions</th>
+                      <th className="py-2 pl-2 pr-3 w-12 text-right">Del</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-500/15">
                     {ds.tokens.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="py-8 text-center qs-muted italic">
+                        <td colSpan={6} className="py-8 text-center qs-muted italic">
                           No tokens yet. Click Add Token to define your own custom token names.
                         </td>
                       </tr>
                     ) : (
                       ds.tokens.map((tok, idx) => {
+                        const dragItem = tokenReorder.getItemProps(tok.id, idx);
                         const isCustomCat =
                           customCategoryRows[tok.id] || !DEFAULT_TOKEN_CATEGORIES.includes(tok.category);
                         return (
-                          <tr key={tok.id} data-token-row={tok.id} className="align-middle hover:bg-slate-500/5">
-                            <td className="py-2 pl-4 pr-2">
+                          <tr
+                            key={tok.id}
+                            ref={dragItem.ref}
+                            data-dragging={dragItem['data-dragging']}
+                            data-token-row={tok.id}
+                            className={`align-middle hover:bg-slate-500/5 ${dragItem.className}`}
+                          >
+                            <td className="py-2 pl-3 pr-1">
+                              <DragHandle {...tokenReorder.getHandleProps(tok.id, idx)} />
+                            </td>
+                            <td className="py-2 px-2">
                               <input
                                 type="text"
                                 aria-label="Token name"
@@ -740,24 +755,6 @@ export const DesignView: React.FC = () => {
                               <div className="flex items-center justify-end gap-1">
                                 <button
                                   type="button"
-                                  disabled={idx === 0}
-                                  onClick={() => moveToken(idx, -1)}
-                                  className="qs-btn !p-1"
-                                  aria-label="Move token up"
-                                >
-                                  <ArrowUp className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={idx === ds.tokens.length - 1}
-                                  onClick={() => moveToken(idx, 1)}
-                                  className="qs-btn !p-1"
-                                  aria-label="Move token down"
-                                >
-                                  <ArrowDown className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
                                   onClick={() => setPendingDelete({ id: tok.id, title: tok.name, kind: 'token' })}
                                   className="qs-btn qs-btn-danger !p-1"
                                   aria-label={`Delete token ${tok.name}`}
@@ -809,102 +806,58 @@ export const DesignView: React.FC = () => {
               </div>
             ) : (
               <div className="space-y-3">
-                {ds.rules.map((rule, idx) => (
-                  <article key={rule.id} className="qs-panel rounded-xl p-4 space-y-3 min-w-0">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-                        <input
-                          type="text"
-                          aria-label="Rule title"
-                          value={rule.title}
-                          onChange={(e) =>
-                            mutateDs(
-                              (cur, counters) => ({
-                                counters,
-                                designSystem: {
-                                  ...cur,
-                                  rules: cur.rules.map((r) =>
-                                    r.id === rule.id ? { ...r, title: e.target.value } : r,
-                                  ),
-                                },
-                              }),
-                              `rule-title:${rule.id}`,
-                            )
-                          }
-                          className="qs-input font-semibold flex-1 min-w-[180px]"
-                        />
-                        <EntityBadge id={rule.id} idOnly />
-                        <Select
-                          ariaLabel="Rule category"
-                          size="xs"
-                          value={rule.category ?? 'Layout'}
-                          onChange={(val) =>
-                            mutateDs((cur, counters) => ({
-                              counters,
-                              designSystem: {
-                                ...cur,
-                                rules: cur.rules.map((r) =>
-                                  r.id === rule.id ? { ...r, category: val } : r,
-                                ),
-                              },
-                            }))
-                          }
-                          options={DEFAULT_TOKEN_CATEGORIES.map((c) => ({ value: c, label: c }))}
-                          className="!w-auto min-w-[126px]"
+                {ds.rules.map((rule, idx) => {
+                  const dragItem = ruleReorder.getItemProps(rule.id, idx);
+                  const isActive = editingRuleId === rule.id;
+                  return (
+                    <article
+                      key={rule.id}
+                      ref={dragItem.ref}
+                      data-dragging={dragItem['data-dragging']}
+                      data-rule-card={rule.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setEditingRuleId(rule.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setEditingRuleId(rule.id);
+                        }
+                      }}
+                      className={`group qs-panel rounded-xl p-4 cursor-pointer transition-colors min-w-0 ${
+                        isActive
+                          ? 'border-orange-400 bg-orange-500/10 ring-1 ring-orange-400/50'
+                          : 'hover:border-cyan-500/50 hover:bg-cyan-500/5'
+                      } ${dragItem.className}`}
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <DragHandle {...ruleReorder.getHandleProps(rule.id, idx)} className="mt-0.5" />
+                        <div className="flex-1 min-w-0 space-y-2">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <span className="text-sm font-semibold truncate">{rule.title || 'Untitled Rule'}</span>
+                            <EntityBadge id={rule.id} idOnly />
+                            <span className="px-2 py-0.5 rounded bg-slate-500/15 border qs-border-subtle text-[10px] font-medium qs-muted">
+                              {rule.category ?? 'Layout'}
+                            </span>
+                          </div>
+                          <div className="text-sm leading-relaxed min-w-0">
+                            {rule.text.trim() ? (
+                              <MentionText text={rule.text} />
+                            ) : (
+                              <span className="italic qs-muted text-xs">No rule text yet — click to edit</span>
+                            )}
+                          </div>
+                        </div>
+                        <Pencil
+                          aria-hidden="true"
+                          className={`w-3.5 h-3.5 mt-1 shrink-0 qs-muted transition-opacity ${
+                            isActive ? 'opacity-100 text-orange-400' : 'opacity-40 group-hover:opacity-100 group-hover:text-cyan-400'
+                          }`}
                         />
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          disabled={idx === 0}
-                          onClick={() => moveRule(idx, -1)}
-                          className="qs-btn !p-1"
-                          aria-label="Move rule up"
-                        >
-                          <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={idx === ds.rules.length - 1}
-                          onClick={() => moveRule(idx, 1)}
-                          className="qs-btn !p-1"
-                          aria-label="Move rule down"
-                        >
-                          <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPendingDelete({ id: rule.id, title: rule.title, kind: 'rule' })}
-                          className="qs-btn qs-btn-danger !p-1"
-                          aria-label={`Delete ${rule.id}`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <MentionTextarea
-                      rows={2}
-                      value={rule.text}
-                      placeholder="Describe the rule (supports @ID mentions)..."
-                      onChange={(val) =>
-                        mutateDs(
-                          (cur, counters) => ({
-                            counters,
-                            designSystem: {
-                              ...cur,
-                              rules: cur.rules.map((r) =>
-                                r.id === rule.id ? { ...r, text: val } : r,
-                              ),
-                            },
-                          }),
-                          `rule-text:${rule.id}`,
-                        )
-                      }
-                    />
-                    <BacklinksPanel entityId={rule.id} />
-                  </article>
-                ))}
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1088,6 +1041,111 @@ export const DesignView: React.FC = () => {
           </div>
         )}
       </div>
+
+      <EditorDrawer
+        open={editingRule !== null}
+        onClose={() => setEditingRuleId(null)}
+        eyebrow="Design Rule"
+        title={editingRule?.title || 'Edit Rule'}
+        badgeId={editingRule?.id}
+        onDelete={
+          editingRule
+            ? () => setPendingDelete({ id: editingRule.id, title: editingRule.title, kind: 'rule' })
+            : undefined
+        }
+        deleteLabel={editingRule ? `Delete ${editingRule.id}` : 'Delete rule'}
+        onAddAnother={addRule}
+        addAnotherLabel="Add Rule"
+      >
+        {editingRule && (
+          <>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="drawer-rule-title"
+                className="text-[11px] font-semibold uppercase tracking-wider qs-muted block"
+              >
+                Title
+              </label>
+              <input
+                id="drawer-rule-title"
+                type="text"
+                aria-label="Rule title"
+                autoFocus
+                value={editingRule.title}
+                onChange={(e) =>
+                  mutateDs(
+                    (cur, counters) => ({
+                      counters,
+                      designSystem: {
+                        ...cur,
+                        rules: cur.rules.map((r) =>
+                          r.id === editingRule.id ? { ...r, title: e.target.value } : r,
+                        ),
+                      },
+                    }),
+                    `rule-title:${editingRule.id}`,
+                  )
+                }
+                className="qs-input font-semibold"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted block">
+                Category
+              </span>
+              <Select
+                ariaLabel="Rule category"
+                value={editingRule.category ?? 'Layout'}
+                onChange={(val) =>
+                  mutateDs((cur, counters) => ({
+                    counters,
+                    designSystem: {
+                      ...cur,
+                      rules: cur.rules.map((r) =>
+                        r.id === editingRule.id ? { ...r, category: val } : r,
+                      ),
+                    },
+                  }))
+                }
+                options={DEFAULT_TOKEN_CATEGORIES.map((c) => ({ value: c, label: c }))}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="drawer-rule-text"
+                className="text-[11px] font-semibold uppercase tracking-wider qs-muted block"
+              >
+                Rule Details
+              </label>
+              <MentionTextarea
+                id="drawer-rule-text"
+                ariaLabel="Rule details"
+                rows={6}
+                value={editingRule.text}
+                placeholder="Describe the rule (supports @ID mentions)..."
+                onChange={(val) =>
+                  mutateDs(
+                    (cur, counters) => ({
+                      counters,
+                      designSystem: {
+                        ...cur,
+                        rules: cur.rules.map((r) =>
+                          r.id === editingRule.id ? { ...r, text: val } : r,
+                        ),
+                      },
+                    }),
+                    `rule-text:${editingRule.id}`,
+                  )
+                }
+              />
+            </div>
+
+            <BacklinksPanel entityId={editingRule.id} />
+          </>
+        )}
+      </EditorDrawer>
 
       <SafeDeleteModal
         entityId={pendingDelete?.id ?? null}

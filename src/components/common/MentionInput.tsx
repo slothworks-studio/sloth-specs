@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { splitTextWithMentions } from '../../engine/traceability';
 import { useProjectStore } from '../../store/ProjectStoreContext';
 import { EntityBadge } from './EntityBadge';
@@ -34,6 +34,54 @@ export const MentionText: React.FC<{ text: string; className?: string }> = ({
   );
 };
 
+function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, value: string) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [ref, value]);
+}
+
+export interface AutoGrowTextareaProps {
+  value: string;
+  onChange: (next: string) => void;
+  placeholder?: string;
+  className?: string;
+  id?: string;
+  ariaLabel?: string;
+  minRows?: number;
+  autoFocus?: boolean;
+}
+
+export const AutoGrowTextarea: React.FC<AutoGrowTextareaProps> = ({
+  value,
+  onChange,
+  placeholder,
+  className = '',
+  id,
+  ariaLabel,
+  minRows = 4,
+  autoFocus,
+}) => {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+  useAutoGrow(ref, value);
+
+  return (
+    <textarea
+      ref={ref}
+      id={id}
+      aria-label={ariaLabel}
+      rows={minRows}
+      autoFocus={autoFocus}
+      value={value}
+      placeholder={placeholder}
+      onChange={(e) => onChange(e.target.value)}
+      className={`qs-input overflow-hidden resize-none leading-relaxed ${className}`}
+    />
+  );
+};
+
 interface MentionState {
   start: number;
   end: number;
@@ -58,6 +106,7 @@ interface SharedMentionProps {
   id?: string;
   ariaLabel?: string;
   showChipPreview?: boolean;
+  autoFocus?: boolean;
 }
 
 function useMentionAutocomplete(value: string, onChange: (next: string) => void) {
@@ -142,6 +191,7 @@ function useMentionAutocomplete(value: string, onChange: (next: string) => void)
       insertCandidate(el, candidates[activeIndex].id);
     } else if (e.key === 'Escape') {
       e.preventDefault();
+      e.stopPropagation();
       setMention(null);
     }
   };
@@ -167,11 +217,13 @@ export const MentionTextarea: React.FC<SharedMentionProps & { rows?: number }> =
   className = '',
   id,
   ariaLabel,
-  rows = 3,
+  rows = 5,
   showChipPreview = true,
+  autoFocus,
 }) => {
   const ref = useRef<HTMLTextAreaElement | null>(null);
   const auto = useMentionAutocomplete(value, onChange);
+  useAutoGrow(ref, value);
 
   return (
     <div className="relative">
@@ -180,6 +232,7 @@ export const MentionTextarea: React.FC<SharedMentionProps & { rows?: number }> =
         id={id}
         aria-label={ariaLabel}
         rows={rows}
+        autoFocus={autoFocus}
         value={value}
         placeholder={placeholder}
         onChange={(e) => {
@@ -193,7 +246,7 @@ export const MentionTextarea: React.FC<SharedMentionProps & { rows?: number }> =
         }}
         onKeyDown={(e) => auto.handleKeyDown(e, ref.current)}
         onBlur={() => window.setTimeout(() => auto.setMention(null), 150)}
-        className={`qs-input resize-y ${className}`}
+        className={`qs-input overflow-hidden resize-none leading-relaxed ${className}`}
       />
       {auto.mention && auto.candidates.length > 0 && (
         <div
@@ -246,6 +299,7 @@ export const MentionInput: React.FC<SharedMentionProps> = ({
   id,
   ariaLabel,
   showChipPreview = true,
+  autoFocus,
 }) => {
   const ref = useRef<HTMLInputElement | null>(null);
   const auto = useMentionAutocomplete(value, onChange);
@@ -257,6 +311,7 @@ export const MentionInput: React.FC<SharedMentionProps> = ({
         id={id}
         type="text"
         aria-label={ariaLabel}
+        autoFocus={autoFocus}
         value={value}
         placeholder={placeholder}
         onChange={(e) => {

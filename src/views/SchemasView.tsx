@@ -1,20 +1,24 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpRight, Network, Plus, Table2, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Network, Plus, Table2, Trash2 } from 'lucide-react';
 import { useProjectStore } from '../store/ProjectStoreContext';
 import { SCALAR_TYPES, type ScalarType, type TypeRef } from '../model/types';
 import { createDefaultTypeRef, nextId } from '../model/ids';
 import { EntityBadge } from '../components/common/EntityBadge';
-import { MentionInput } from '../components/common/MentionInput';
+import { MentionTextarea } from '../components/common/MentionInput';
 import { BacklinksPanel } from '../components/common/BacklinksPanel';
 import { SafeDeleteModal } from '../components/common/SafeDeleteModal';
 import { InteractiveGraph } from '../components/common/InteractiveGraph';
 import { Select } from '../components/common/Select';
+import { EditorDrawer } from '../components/common/EditorDrawer';
+import { ReadOnlyTextCard } from '../components/common/ReadOnlyTextCard';
+import { arrayMove, DragHandle, usePointerReorder } from '../components/common/usePointerReorder';
 
 export const SchemasView: React.FC = () => {
   const { project, updateProject, selectedIds, setSelectedId, setActiveNav, jumpToEntity } =
     useProjectStore();
   const [viewMode, setViewMode] = useState<'table' | 'graph'>('table');
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [descDrawerOpen, setDescDrawerOpen] = useState(false);
   const prevSchemaIdRef = React.useRef<string | null>(selectedIds.schemaId);
 
   React.useEffect(() => {
@@ -89,21 +93,18 @@ export const SchemasView: React.FC = () => {
     );
   };
 
-  const moveProp = (idx: number, dir: -1 | 1) => {
-    if (!selected) return;
-    updateProject((prev) => ({
-      ...prev,
-      schemas: prev.schemas.map((s) => {
-        if (s.id !== selected.id) return s;
-        const target = idx + dir;
-        if (target < 0 || target >= s.props.length) return s;
-        const nextProps = [...s.props];
-        const [item] = nextProps.splice(idx, 1);
-        nextProps.splice(target, 0, item);
-        return { ...s, props: nextProps };
-      }),
-    }));
-  };
+  const propReorder = usePointerReorder(
+    (selected?.props ?? []).map((p) => p.id),
+    (from, to) => {
+      if (!selected) return;
+      updateProject((prev) => ({
+        ...prev,
+        schemas: prev.schemas.map((s) =>
+          s.id === selected.id ? { ...s, props: arrayMove(s.props, from, to) } : s,
+        ),
+      }));
+    },
+  );
 
   const confirmDelete = () => {
     if (!pendingDeleteId) return;
@@ -113,6 +114,7 @@ export const SchemasView: React.FC = () => {
     }));
     if (selected?.id === pendingDeleteId) {
       setSelectedId('schemaId', null);
+      setDescDrawerOpen(false);
     }
     setPendingDeleteId(null);
   };
@@ -281,24 +283,16 @@ export const SchemasView: React.FC = () => {
                   </button>
                 </div>
 
-                <div className="space-y-1 min-w-0">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted">
+                <div className="space-y-1.5 min-w-0">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted block">
                     Description
                   </span>
-                  <MentionInput
-                    value={selected.description}
-                    placeholder="Short description (supports @ID mentions)..."
-                    onChange={(val) =>
-                      updateProject(
-                        (prev) => ({
-                          ...prev,
-                          schemas: prev.schemas.map((s) =>
-                            s.id === selected.id ? { ...s, description: val } : s,
-                          ),
-                        }),
-                        { coalesceKey: `sch-desc:${selected.id}` },
-                      )
-                    }
+                  <ReadOnlyTextCard
+                    ariaLabel="Edit schema description"
+                    text={selected.description}
+                    active={descDrawerOpen}
+                    placeholder="Click to add a short description (supports @ID mentions)..."
+                    onClick={() => setDescDrawerOpen(true)}
                   />
                 </div>
 
@@ -323,25 +317,37 @@ export const SchemasView: React.FC = () => {
                     <table className="w-full text-left border-collapse text-xs min-w-[680px]">
                       <thead>
                         <tr className="border-b qs-border-subtle qs-surface-2/60 text-[11px] uppercase tracking-wider qs-muted">
-                          <th className="py-2 pl-4 pr-2 w-44">Field</th>
+                          <th className="py-2 pl-3 pr-1 w-9" aria-label="Reorder" />
+                          <th className="py-2 px-2 w-44">Field</th>
                           <th className="py-2 px-2 w-64">Type</th>
                           <th className="py-2 px-2 w-14 text-center">List</th>
                           <th className="py-2 px-2 w-14 text-center">Opt</th>
                           <th className="py-2 px-2">Notes</th>
-                          <th className="py-2 pl-2 pr-3 w-28 text-right">Actions</th>
+                          <th className="py-2 pl-2 pr-3 w-12 text-right">Del</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-500/15">
                         {selected.props.length === 0 ? (
                           <tr>
-                            <td colSpan={6} className="py-6 text-center qs-muted italic">
+                            <td colSpan={7} className="py-6 text-center qs-muted italic">
                               No fields yet. Click Add Field below.
                             </td>
                           </tr>
                         ) : (
-                          selected.props.map((prop, idx) => (
-                            <tr key={prop.id} data-schema-prop-row={prop.id} className="align-middle hover:bg-slate-500/5">
-                              <td className="py-2 pl-4 pr-2">
+                          selected.props.map((prop, idx) => {
+                            const dragItem = propReorder.getItemProps(prop.id, idx);
+                            return (
+                            <tr
+                              key={prop.id}
+                              ref={dragItem.ref}
+                              data-dragging={dragItem['data-dragging']}
+                              data-schema-prop-row={prop.id}
+                              className={`align-middle hover:bg-slate-500/5 ${dragItem.className}`}
+                            >
+                              <td className="py-2 pl-3 pr-1">
+                                <DragHandle {...propReorder.getHandleProps(prop.id, idx)} />
+                              </td>
+                              <td className="py-2 px-2">
                                 <input
                                   type="text"
                                   aria-label="Field name"
@@ -477,24 +483,6 @@ export const SchemasView: React.FC = () => {
                                 <div className="flex items-center justify-end gap-1">
                                   <button
                                     type="button"
-                                    disabled={idx === 0}
-                                    onClick={() => moveProp(idx, -1)}
-                                    className="qs-btn !p-1"
-                                    aria-label="Move field up"
-                                  >
-                                    <ArrowUp className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={idx === selected.props.length - 1}
-                                    onClick={() => moveProp(idx, 1)}
-                                    className="qs-btn !p-1"
-                                    aria-label="Move field down"
-                                  >
-                                    <ArrowDown className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
                                     onClick={() =>
                                       updateProject((prev) => ({
                                         ...prev,
@@ -513,7 +501,8 @@ export const SchemasView: React.FC = () => {
                                 </div>
                               </td>
                             </tr>
-                          ))
+                            );
+                          })
                         )}
                       </tbody>
                     </table>
@@ -537,6 +526,44 @@ export const SchemasView: React.FC = () => {
           </div>
         )}
       </div>
+
+      <EditorDrawer
+        open={Boolean(selected && descDrawerOpen)}
+        onClose={() => setDescDrawerOpen(false)}
+        eyebrow={selected?.title ?? 'Schema'}
+        title="Schema Description"
+        badgeId={selected?.id}
+      >
+        {selected && (
+          <div className="space-y-1.5">
+            <label
+              htmlFor="drawer-schema-desc"
+              className="text-[11px] font-semibold uppercase tracking-wider qs-muted block"
+            >
+              Description
+            </label>
+            <MentionTextarea
+              id="drawer-schema-desc"
+              ariaLabel="Schema description"
+              rows={6}
+              autoFocus
+              value={selected.description}
+              placeholder="Short description (supports @ID mentions)..."
+              onChange={(val) =>
+                updateProject(
+                  (prev) => ({
+                    ...prev,
+                    schemas: prev.schemas.map((s) =>
+                      s.id === selected.id ? { ...s, description: val } : s,
+                    ),
+                  }),
+                  { coalesceKey: `sch-desc:${selected.id}` },
+                )
+              }
+            />
+          </div>
+        )}
+      </EditorDrawer>
 
       <SafeDeleteModal
         entityId={pendingDeleteId}

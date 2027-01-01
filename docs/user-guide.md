@@ -71,10 +71,11 @@ Every item receives a permanent, monotonically increasing ID that never changes 
 
 ### Overview
 - Project summary, **flexible bulleted Tech Stack** (choose a category from the styled dropdown and enter any product/tool name freely), Non-Negotiables, **flexible bulleted Cross-Cutting Concerns** (choose a category such as Auth, Error Handling, Testing, Security, Observability, Performance, Offline & Sync, etc. and write notes with `@ID` mentions), and Architecture Decision Records (`ADR-XX`).
+- Verbose text fields render as clean **read-only cards**; click any card or row to edit comfortably inside the auto-saved **slide-over Editor Drawer** (auto-expanding textboxes with no inner scrollbars), and drag the grip handle (`⋮⋮`) with mouse, touch, or stylus (or press Arrow Up/Down when focused) to reorder lists.
 - Projects saved in older schema versions (e.g., v1 fixed-slot Tech Stack / Cross-Cutting Concerns) are **automatically migrated and saved** when opened or imported.
 
 ### Terminology
-- Standalone two-column **Term / Meaning** table for project vocabulary and acronyms.
+- Standalone two-column **Term / Meaning** table for project vocabulary and acronyms. Click any row to edit in the side drawer, or drag handles to reorder.
 - Terms are intentionally **not linked or cross-referenced** elsewhere (not indexed in `@ID` mentions, graphs, or Health audits) and export cleanly to `docs/terminology.md`.
 
 ### System Graph

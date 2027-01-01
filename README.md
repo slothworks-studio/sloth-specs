@@ -56,6 +56,7 @@ npm run dev              # Dev server on http://localhost:8120
 | `npm run verify:all` | Typecheck + unit tests + deploy build + zero-CDN & manifest audits |
 | `npm run verify:e2e` | Run headless Chromium E2E suite (requires Chromium installed) |
 | `npm run preview` | Preview built PWA on `http://localhost:8121` |
+| `npm run ship -- -m "<msg>"` | Verify, commit, push, deploy to Cloudflare Workers, and smoke-test live site (`scripts/ship.mjs`) |
 
 ---
 

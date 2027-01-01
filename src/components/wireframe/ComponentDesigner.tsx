@@ -23,6 +23,8 @@ import { BacklinksPanel } from '../common/BacklinksPanel';
 import { SafeDeleteModal } from '../common/SafeDeleteModal';
 import { Select } from '../common/Select';
 import { AssetLightbox } from '../common/AssetLightbox';
+import { EditorDrawer } from '../common/EditorDrawer';
+import { ReadOnlyTextCard } from '../common/ReadOnlyTextCard';
 import type { DesignAsset } from '../../model/types';
 
 export const ComponentDesigner: React.FC = () => {
@@ -31,6 +33,7 @@ export const ComponentDesigner: React.FC = () => {
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [lightboxAsset, setLightboxAsset] = useState<DesignAsset | null>(null);
+  const [descDrawerOpen, setDescDrawerOpen] = useState(false);
 
   const selectedCmp = useMemo(
     () => project.components.find((c) => c.id === selectedIds.componentId) ?? project.components[0] ?? null,
@@ -396,20 +399,12 @@ export const ComponentDesigner: React.FC = () => {
             {/* Component-level metadata */}
             <section className="qs-panel rounded-xl p-4 space-y-3">
               <h4 className="text-xs font-semibold uppercase tracking-wider qs-muted">Component Details</h4>
-              <MentionTextarea
-                rows={2}
-                value={selectedCmp.description}
-                onChange={(val) =>
-                  updateProject(
-                    (prev) => ({
-                      ...prev,
-                      components: prev.components.map((c) =>
-                        c.id === selectedCmp.id ? { ...c, description: val } : c,
-                      ),
-                    }),
-                    { coalesceKey: `cmp-desc:${selectedCmp.id}` },
-                  )
-                }
+              <ReadOnlyTextCard
+                ariaLabel="Edit component description"
+                text={selectedCmp.description}
+                active={descDrawerOpen}
+                placeholder="Click to describe this component (supports @ID mentions)..."
+                onClick={() => setDescDrawerOpen(true)}
               />
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <MultiLinkPicker
@@ -813,6 +808,44 @@ export const ComponentDesigner: React.FC = () => {
           </aside>
         </>
       )}
+
+      <EditorDrawer
+        open={Boolean(selectedCmp && descDrawerOpen)}
+        onClose={() => setDescDrawerOpen(false)}
+        eyebrow={selectedCmp?.title ?? 'Component'}
+        title="Component Description"
+        badgeId={selectedCmp?.id}
+      >
+        {selectedCmp && (
+          <div className="space-y-1.5">
+            <label
+              htmlFor="drawer-cmp-desc"
+              className="text-[11px] font-semibold uppercase tracking-wider qs-muted block"
+            >
+              Description
+            </label>
+            <MentionTextarea
+              id="drawer-cmp-desc"
+              ariaLabel="Component description"
+              rows={6}
+              autoFocus
+              value={selectedCmp.description}
+              placeholder="Describe this component (supports @ID mentions)..."
+              onChange={(val) =>
+                updateProject(
+                  (prev) => ({
+                    ...prev,
+                    components: prev.components.map((c) =>
+                      c.id === selectedCmp.id ? { ...c, description: val } : c,
+                    ),
+                  }),
+                  { coalesceKey: `cmp-desc:${selectedCmp.id}` },
+                )
+              }
+            />
+          </div>
+        )}
+      </EditorDrawer>
 
       <SafeDeleteModal
         entityId={pendingDeleteId}

@@ -124,7 +124,10 @@ export const EntityBadge: React.FC<EntityBadgeProps> = ({
       <button
         type="button"
         data-entity-badge={id}
-        onClick={onClick}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClick();
+        }}
         title={tooltip}
         className={`${sharedCls} transition-colors cursor-pointer`}
       >
