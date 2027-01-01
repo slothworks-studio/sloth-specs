@@ -249,11 +249,24 @@ async function main() {
       await page.getByRole('button', { name: 'Remove ESP32-S3' }).click();
       console.log(`  OK: Flexible bulleted Tech Stack & styled dark-mode Select (${listboxBg}) verified`);
 
-      // Verify read-only cards on Overview (zero open textareas) + Cross-Cutting Concerns drawer edit/remove
+      // Verify read-only cards on Overview (zero open textareas) + Markdown rendering (snake_case safe) + drawer edit/remove
       assert.equal(await page.locator('textarea:visible').count(), 0, 'Expected zero visible <textarea> boxes on Overview before opening drawer');
       await page.getByRole('button', { name: 'Edit project summary' }).click();
       await page.getByTestId('editor-drawer').waitFor({ state: 'visible' });
-      assert.ok((await page.getByTestId('editor-drawer').locator('textarea:visible').count()) === 1, 'Expected auto-growing textarea inside summary drawer');
+      const summaryTextarea = page.getByTestId('editor-drawer').locator('textarea:visible');
+      assert.equal(await summaryTextarea.count(), 1, 'Expected auto-growing textarea inside summary drawer');
+      const originalSummary = await summaryTextarea.inputValue();
+      await summaryTextarea.fill('Overview **bold** with `code`:\n\n* interact_studio\n* interact_[name tbd]');
+      await page.keyboard.press('Escape');
+      await page.getByTestId('editor-drawer').waitFor({ state: 'hidden' });
+      const summaryCard = page.getByRole('button', { name: 'Edit project summary' });
+      assert.equal(await summaryCard.locator('strong', { hasText: 'bold' }).count(), 1, 'Expected bold Markdown rendered');
+      assert.equal(await summaryCard.locator('code', { hasText: 'code' }).count(), 1, 'Expected inline code rendered');
+      assert.equal(await summaryCard.locator('ul li').count(), 2, 'Expected bullet list rendered');
+      assert.equal(await summaryCard.locator('em').count(), 0, 'Expected snake_case underscores NOT italicized');
+      await summaryCard.click();
+      await page.getByTestId('editor-drawer').waitFor({ state: 'visible' });
+      await page.getByTestId('editor-drawer').locator('textarea:visible').fill(originalSummary);
       await page.keyboard.press('Escape');
       await page.getByTestId('editor-drawer').waitFor({ state: 'hidden' });
 
@@ -294,6 +307,30 @@ async function main() {
       const rssiRow = page.locator('[data-terminology-row]').filter({ hasText: 'RSSI' });
       await rssiRow.waitFor({ state: 'visible' });
       await assertNoOverlaps(page, 'Terminology');
+
+      // Test animated pointer drag-and-drop reorder with floating ghost & live sibling swap
+      const termRows = page.locator('[data-terminology-row]');
+      const firstTermBefore = await termRows.nth(0).innerText();
+      const secondTermBefore = await termRows.nth(1).innerText();
+      const handleBox = await termRows.nth(0).locator('[data-drag-handle]').boundingBox();
+      const targetBox = await termRows.nth(1).boundingBox();
+      assert.ok(handleBox && targetBox, 'Expected bounding boxes for drag reorder test');
+      const startX = handleBox.x + handleBox.width / 2;
+      const startY = handleBox.y + handleBox.height / 2;
+      const endY = targetBox.y + targetBox.height + 6;
+      await page.mouse.move(startX, startY);
+      await page.mouse.down();
+      await page.mouse.move(startX, endY, { steps: 6 });
+      await page.locator('[data-drag-ghost="true"]').waitFor({ state: 'visible' });
+      const siblingTransform = await termRows.nth(1).evaluate((el) => el.style.transform);
+      assert.ok(siblingTransform && siblingTransform.includes('translate3d'), `Expected live sibling swap transform, got "${siblingTransform}"`);
+      await page.mouse.up();
+      await page.waitForTimeout(150);
+      assert.equal(await page.locator('[data-drag-ghost="true"]').count(), 0, 'Expected ghost removed after drop');
+      assert.equal(await termRows.nth(0).innerText(), secondTermBefore, 'Expected second row moved into first position');
+      assert.equal(await termRows.nth(1).innerText(), firstTermBefore, 'Expected first row moved into second position');
+      console.log('  OK: Animated drag-and-drop ghost preview & live position swap verified');
+
       await rssiRow.click();
       await termDrawer.waitFor({ state: 'visible' });
       await termDrawer.getByRole('button', { name: 'Delete term' }).click();

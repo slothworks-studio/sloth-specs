@@ -7,7 +7,8 @@ import { nextId } from '../../model/ids';
 import { SquareGridCanvas } from './SquareGridCanvas';
 import { GridSteppers } from './GridSteppers';
 import { EntityBadge } from '../common/EntityBadge';
-import { MentionText, MentionTextarea } from '../common/MentionInput';
+import { MentionTextarea } from '../common/MentionInput';
+import { MarkdownText } from '../common/MarkdownText';
 import { MultiLinkPicker, type LinkOption } from '../common/MultiLinkPicker';
 import { BacklinksPanel } from '../common/BacklinksPanel';
 import { SafeDeleteModal } from '../common/SafeDeleteModal';
@@ -491,6 +492,7 @@ export const ShellDesigner: React.FC = () => {
                         <div
                           key={rule.id}
                           ref={dragItem.ref}
+                          style={dragItem.style}
                           data-dragging={dragItem['data-dragging']}
                           data-nav-rule-card={rule.id}
                           role="button"
@@ -527,7 +529,7 @@ export const ShellDesigner: React.FC = () => {
                             )}
                             {rule.notes?.trim() ? (
                               <div className="text-xs leading-relaxed min-w-0">
-                                <MentionText text={rule.notes} />
+                                <MarkdownText text={rule.notes} />
                               </div>
                             ) : (
                               <div className="text-[11px] italic qs-muted">Click to edit target route &amp; notes</div>

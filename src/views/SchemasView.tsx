@@ -340,6 +340,7 @@ export const SchemasView: React.FC = () => {
                             <tr
                               key={prop.id}
                               ref={dragItem.ref}
+                              style={dragItem.style}
                               data-dragging={dragItem['data-dragging']}
                               data-schema-prop-row={prop.id}
                               className={`align-middle hover:bg-slate-500/5 ${dragItem.className}`}

@@ -71,7 +71,7 @@ Every item receives a permanent, monotonically increasing ID that never changes 
 
 ### Overview
 - Project summary, **flexible bulleted Tech Stack** (choose a category from the styled dropdown and enter any product/tool name freely), Non-Negotiables, **flexible bulleted Cross-Cutting Concerns** (choose a category such as Auth, Error Handling, Testing, Security, Observability, Performance, Offline & Sync, etc. and write notes with `@ID` mentions), and Architecture Decision Records (`ADR-XX`).
-- Verbose text fields render as clean **read-only cards**; click any card or row to edit comfortably inside the auto-saved **slide-over Editor Drawer** (auto-expanding textboxes with no inner scrollbars), and drag the grip handle (`⋮⋮`) with mouse, touch, or stylus (or press Arrow Up/Down when focused) to reorder lists.
+- Verbose text fields render as clean **read-only cards** supporting basic Markdown (headings, bullet and numbered lists, bold/italic/strikethrough, inline/fenced code, blockquotes, and `http(s)` links, while keeping `snake_case` names literal) alongside clickable `@ID` badges; click any card or row to edit comfortably inside the auto-saved **slide-over Editor Drawer** (auto-expanding textboxes with no inner scrollbars), and drag the grip handle (`⋮⋮`) with mouse, touch, or stylus (or press Arrow Up/Down when focused) to reorder lists with a live floating preview and snap-in animation.
 - Projects saved in older schema versions (e.g., v1 fixed-slot Tech Stack / Cross-Cutting Concerns) are **automatically migrated and saved** when opened or imported.
 
 ### Terminology

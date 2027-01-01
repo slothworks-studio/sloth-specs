@@ -8,7 +8,8 @@ import {
   type CrossCuttingCategory,
   type StackCategory,
 } from '../model/types';
-import { MentionText, MentionTextarea } from '../components/common/MentionInput';
+import { MentionTextarea } from '../components/common/MentionInput';
+import { MarkdownText } from '../components/common/MarkdownText';
 import { EntityBadge } from '../components/common/EntityBadge';
 import { Select } from '../components/common/Select';
 import { EditorDrawer } from '../components/common/EditorDrawer';
@@ -368,6 +369,7 @@ export const OverviewView: React.FC = () => {
                 <li
                   key={item.id}
                   ref={dragItem.ref}
+                  style={dragItem.style}
                   data-dragging={dragItem['data-dragging']}
                   className={`flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0 rounded-lg transition-opacity ${dragItem.className}`}
                 >
@@ -453,6 +455,7 @@ export const OverviewView: React.FC = () => {
                 <li
                   key={id}
                   ref={dragItem.ref}
+                  style={dragItem.style}
                   data-dragging={dragItem['data-dragging']}
                   role="button"
                   tabIndex={0}
@@ -472,7 +475,7 @@ export const OverviewView: React.FC = () => {
                   <DragHandle {...constraintReorder.getHandleProps(id, idx)} className="mt-0.5" />
                   <div className="flex-1 text-sm leading-relaxed min-w-0">
                     {item.trim() ? (
-                      <MentionText text={item} />
+                      <MarkdownText text={item} />
                     ) : (
                       <span className="italic qs-muted text-xs">Empty constraint — click to edit</span>
                     )}
@@ -540,6 +543,7 @@ export const OverviewView: React.FC = () => {
                 <li
                   key={item.id}
                   ref={dragItem.ref}
+                  style={dragItem.style}
                   data-dragging={dragItem['data-dragging']}
                   data-ccc-card={item.id}
                   role="button"
@@ -566,7 +570,7 @@ export const OverviewView: React.FC = () => {
                     </div>
                     <div className="text-sm leading-relaxed min-w-0">
                       {item.details.trim() ? (
-                        <MentionText text={item.details} />
+                        <MarkdownText text={item.details} />
                       ) : (
                         <span className="italic qs-muted text-xs">No details yet — click to edit</span>
                       )}
@@ -613,6 +617,7 @@ export const OverviewView: React.FC = () => {
                 <article
                   key={adr.id}
                   ref={dragItem.ref}
+                  style={dragItem.style}
                   data-dragging={dragItem['data-dragging']}
                   data-adr-card={adr.id}
                   role="button"
@@ -641,7 +646,7 @@ export const OverviewView: React.FC = () => {
                         <div className="space-y-0.5 min-w-0">
                           <div className="text-[10px] font-semibold uppercase tracking-wider qs-muted">Decision</div>
                           {adr.decision.trim() ? (
-                            <MentionText text={adr.decision} />
+                            <MarkdownText text={adr.decision} />
                           ) : (
                             <span className="italic qs-muted">No decision text yet</span>
                           )}
@@ -649,7 +654,7 @@ export const OverviewView: React.FC = () => {
                         <div className="space-y-0.5 min-w-0">
                           <div className="text-[10px] font-semibold uppercase tracking-wider qs-muted">Rationale</div>
                           {adr.rationale.trim() ? (
-                            <MentionText text={adr.rationale} />
+                            <MarkdownText text={adr.rationale} />
                           ) : (
                             <span className="italic qs-muted">No rationale yet</span>
                           )}

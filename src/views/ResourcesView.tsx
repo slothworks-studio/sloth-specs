@@ -5,7 +5,8 @@ import { RESOURCE_KINDS, type ResourceKind } from '../model/types';
 import { createDefaultTypeRef, formatFunctionSignature, nextId, sanitizeFnName } from '../model/ids';
 import { EntityBadge } from '../components/common/EntityBadge';
 import { TypeRefEditor } from '../components/common/TypeRefEditor';
-import { MentionText, MentionTextarea } from '../components/common/MentionInput';
+import { MentionTextarea } from '../components/common/MentionInput';
+import { MarkdownText } from '../components/common/MarkdownText';
 import { BacklinksPanel } from '../components/common/BacklinksPanel';
 import { SafeDeleteModal } from '../components/common/SafeDeleteModal';
 import { Select } from '../components/common/Select';
@@ -284,6 +285,7 @@ export const ResourcesView: React.FC = () => {
                       <div
                         key={fn.id}
                         ref={dragItem.ref}
+                        style={dragItem.style}
                         data-dragging={dragItem['data-dragging']}
                         data-fn-card={fn.id}
                         role="button"
@@ -316,7 +318,7 @@ export const ResourcesView: React.FC = () => {
                             </div>
                             <div className="text-xs leading-relaxed min-w-0">
                               {fn.description.trim() ? (
-                                <MentionText text={fn.description} />
+                                <MarkdownText text={fn.description} />
                               ) : (
                                 <span className="italic qs-muted">No description yet — click to edit</span>
                               )}

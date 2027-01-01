@@ -33,7 +33,8 @@ import {
   processUploadedAssetFile,
 } from '../engine/designSystem';
 import { EntityBadge } from '../components/common/EntityBadge';
-import { MentionInput, MentionText, MentionTextarea } from '../components/common/MentionInput';
+import { MentionInput, MentionTextarea } from '../components/common/MentionInput';
+import { MarkdownText } from '../components/common/MarkdownText';
 import { BacklinksPanel } from '../components/common/BacklinksPanel';
 import { SafeDeleteModal } from '../components/common/SafeDeleteModal';
 import { Select } from '../components/common/Select';
@@ -622,6 +623,7 @@ export const DesignView: React.FC = () => {
                           <tr
                             key={tok.id}
                             ref={dragItem.ref}
+                            style={dragItem.style}
                             data-dragging={dragItem['data-dragging']}
                             data-token-row={tok.id}
                             className={`align-middle hover:bg-slate-500/5 ${dragItem.className}`}
@@ -813,6 +815,7 @@ export const DesignView: React.FC = () => {
                     <article
                       key={rule.id}
                       ref={dragItem.ref}
+                      style={dragItem.style}
                       data-dragging={dragItem['data-dragging']}
                       data-rule-card={rule.id}
                       role="button"
@@ -842,7 +845,7 @@ export const DesignView: React.FC = () => {
                           </div>
                           <div className="text-sm leading-relaxed min-w-0">
                             {rule.text.trim() ? (
-                              <MentionText text={rule.text} />
+                              <MarkdownText text={rule.text} />
                             ) : (
                               <span className="italic qs-muted text-xs">No rule text yet — click to edit</span>
                             )}

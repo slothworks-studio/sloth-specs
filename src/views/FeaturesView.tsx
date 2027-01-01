@@ -4,7 +4,8 @@ import { useProjectStore } from '../store/ProjectStoreContext';
 import type { FeatureDef } from '../model/types';
 import { nextId, nextReqId } from '../model/ids';
 import { EntityBadge } from '../components/common/EntityBadge';
-import { MentionText, MentionTextarea } from '../components/common/MentionInput';
+import { MentionTextarea } from '../components/common/MentionInput';
+import { MarkdownText } from '../components/common/MarkdownText';
 import { MultiLinkPicker, type LinkOption } from '../components/common/MultiLinkPicker';
 import { BacklinksPanel } from '../components/common/BacklinksPanel';
 import { SafeDeleteModal } from '../components/common/SafeDeleteModal';
@@ -299,6 +300,7 @@ export const FeaturesView: React.FC = () => {
       <div
         key={req.id}
         ref={dragItem.ref}
+        style={dragItem.style}
         data-dragging={dragItem['data-dragging']}
         role="button"
         tabIndex={0}
@@ -324,7 +326,7 @@ export const FeaturesView: React.FC = () => {
         <div className="flex-1 min-w-0 space-y-2">
           <div className="text-sm leading-snug min-w-0">
             {req.text.trim() ? (
-              <MentionText text={req.text} />
+              <MarkdownText text={req.text} />
             ) : (
               <span className="italic qs-muted">Untitled requirement — click to edit</span>
             )}

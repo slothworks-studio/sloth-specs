@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pencil } from 'lucide-react';
-import { MentionText } from './MentionInput';
+import { MarkdownText } from './MarkdownText';
 
 export interface ReadOnlyTextCardProps {
   text: string;
@@ -44,11 +44,7 @@ export const ReadOnlyTextCard: React.FC<ReadOnlyTextCardProps> = ({
     >
       <div className="pr-6 min-w-0">
         {hasText ? (
-          plainText ? (
-            <span className="whitespace-pre-wrap break-words">{text}</span>
-          ) : (
-            <MentionText text={text} />
-          )
+          <MarkdownText text={text} enableMentions={!plainText} />
         ) : (
           <span className="italic qs-muted text-xs">{placeholder}</span>
         )}

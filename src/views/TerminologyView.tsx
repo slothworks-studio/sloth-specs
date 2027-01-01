@@ -5,6 +5,7 @@ import { makeTermId } from '../model/ids';
 import type { TerminologyEntry } from '../model/types';
 import { EditorDrawer } from '../components/common/EditorDrawer';
 import { AutoGrowTextarea } from '../components/common/MentionInput';
+import { MarkdownText } from '../components/common/MarkdownText';
 import { arrayMove, DragHandle, usePointerReorder } from '../components/common/usePointerReorder';
 
 export const TerminologyView: React.FC = () => {
@@ -122,6 +123,7 @@ export const TerminologyView: React.FC = () => {
                       <tr
                         key={entry.id}
                         ref={dragItem.ref}
+                        style={dragItem.style}
                         data-dragging={dragItem['data-dragging']}
                         data-terminology-row={entry.id}
                         role="button"
@@ -149,9 +151,9 @@ export const TerminologyView: React.FC = () => {
                             <span className="italic font-normal qs-muted text-xs">Untitled term</span>
                           )}
                         </td>
-                        <td className="py-3 px-3 text-sm leading-relaxed whitespace-pre-wrap break-words">
+                        <td className="py-3 px-3 text-sm leading-relaxed break-words">
                           {entry.meaning.trim() ? (
-                            entry.meaning
+                            <MarkdownText text={entry.meaning} enableMentions={false} />
                           ) : (
                             <span className="italic qs-muted text-xs">No meaning yet — click to edit</span>
                           )}

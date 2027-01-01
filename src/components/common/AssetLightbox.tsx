@@ -4,7 +4,7 @@ import type { DesignAsset } from '../../model/types';
 import { formatByteSize } from '../../engine/designSystem';
 import { useProjectStore } from '../../store/ProjectStoreContext';
 import { EntityBadge } from './EntityBadge';
-import { MentionText } from './MentionInput';
+import { MarkdownText } from './MarkdownText';
 
 interface AssetLightboxProps {
   asset: DesignAsset | null;
@@ -81,7 +81,7 @@ export const AssetLightbox: React.FC<AssetLightboxProps> = ({ asset, onClose }) 
 
         {asset.notes && (
           <div className="shrink-0 px-4 py-2.5 border-t qs-border-subtle text-xs qs-muted">
-            <MentionText text={asset.notes} />
+            <MarkdownText text={asset.notes} />
           </div>
         )}
       </div>
