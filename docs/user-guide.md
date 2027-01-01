@@ -90,6 +90,11 @@ Every item receives a permanent, monotonically increasing ID that never changes 
 - Free-form cheat sheet of project scripts, dev servers, tests, CI, and deployment commands — intentionally **no dropdowns or enums** for usage.
 - Includes a prominent monospace command bar with a 1-click **Copy** button, optional parameters/flags, Markdown notes (`@ID`-enabled), search filter, and drag-and-drop reorder. Exports to `docs/scripts.md` and summarizes in `AGENTS.md`.
 
+### Queue (Work Queue — Browser-Local Only)
+- Lightweight scratchpad for **Bugs**, **Changes**, and rough **Drafts** (`WI-XX`) stored solely in your browser's `IndexedDB` (`workItems` store) — **never touches `docs/sloth-specs.json` or Git**.
+- Tag affected requirements (`REQ-XX.Y`), features, schemas, rules, or ADRs via `@ID` mentions or the link picker, reorder via drag handles, and click the status pill to cycle **`Open` → `Queued` → `In Progress` → `Done`**.
+- Select one item or a batch and click **Generate Prompt** to build a paste-ready agent prompt in any of 4 modes (**Fix Bugs**, **Spec & Audit First**, **Spec, Audit & Build**, **Formalize Drafts**) with resolved spec context, deep links, Non-Negotiables, and documented scripts. Optional local JSON export/import buttons back up your queue across devices.
+
 ### System Graph
 - Interactive pan, zoom, drag, and auto-layout graph showing how entities connect across the whole system.
 - Use filter chips or presets (`Schemas Only`, `Schemas + Usage`, `Architecture`, `All (+ Design)`).

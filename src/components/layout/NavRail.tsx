@@ -3,6 +3,7 @@ import {
   Activity,
   BookOpen,
   Boxes,
+  ClipboardList,
   Cpu,
   Database,
   Download,
@@ -25,12 +26,13 @@ interface NavRailProps {
 }
 
 export const NavRail: React.FC<NavRailProps> = ({ mobileOpen, onCloseMobile }) => {
-  const { activeNav, setActiveNav, activeProject, project, traceIndex } = useProjectStore();
+  const { activeNav, setActiveNav, activeProject, project, traceIndex, workItems } = useProjectStore();
   const [collapsed, setCollapsed] = useState(false);
 
   const errorCount = traceIndex.audit.filter((a) => a.severity === 'error').length;
   const warningCount = traceIndex.audit.filter((a) => a.severity === 'warning').length;
   const totalIssues = errorCount + warningCount;
+  const openWorkCount = workItems.filter((w) => w.status !== 'done').length;
 
   const ds = project.designSystem;
   const designCount = ds
@@ -48,6 +50,7 @@ export const NavRail: React.FC<NavRailProps> = ({ mobileOpen, onCloseMobile }) =
     { id: 'terminology', label: 'Terminology', icon: BookOpen, badge: (project.terminology ?? []).length },
     { id: 'pages', label: 'Pages', icon: Files, badge: (project.pages ?? []).length },
     { id: 'scripts', label: 'Scripts', icon: Terminal, badge: (project.scripts ?? []).length },
+    { id: 'queue', label: 'Queue', icon: ClipboardList, badge: openWorkCount },
     { id: 'graph', label: 'System Graph', icon: Network, badge: traceIndex.totalEntities },
     { id: 'schemas', label: 'Schemas', icon: Database, badge: project.schemas.length },
     { id: 'resources', label: 'Resources', icon: Cpu, badge: project.resources.length },

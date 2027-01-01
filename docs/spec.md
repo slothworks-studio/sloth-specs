@@ -378,6 +378,11 @@ export interface SlothSpecsProject {
   - One-time **Eject** flow removing `docs/sloth-specs.json` and Sloth Specs agent rules while keeping all docs, scripts, pages, wireframes, assets, and custom `AGENTS.md` content.
   - Export Studio interactive rendered **Wiki Preview** (`Preview` / `Raw` toggle, internal link navigation, inline SVGs/images, anchor scrolling, Back/Forward/Home history, and grouped sidebar filter).
 
+- **Work Queue (browser-local only, zero Git footprint):**
+  - Stored in a dedicated `workItems` IndexedDB object store (`sloth-specs-db` v3, with `localStorage` fallback) — never written into `docs/sloth-specs.json` or exported into `docs/*.md`.
+  - Kind-neutral `WorkItem` (`WI-XX`): `kind` (`'bug' | 'change' | 'draft'`), `status` (`'open' | 'queued' | 'in_progress' | 'done'`), `title`, `description` (Markdown + `@ID`), `linkedIds`, optional `expectedBehavior` and `resolutionNote`.
+  - Includes a deterministic 4-mode Prompt Generator (`fix_bugs`, `spec_and_audit`, `spec_audit_and_build`, `formalize_drafts`) resolving full context snippets, deep links, Non-Negotiables, ADRs, and documented scripts.
+
 ### Screen Details
 1. **Schema Designer:**
    - Master-detail list of Schemas (`SCH-XX`) + live mini Mermaid ER preview toggle.

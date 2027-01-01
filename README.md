@@ -24,7 +24,7 @@ Author data schemas, external resources, user roles, nested features & requireme
 - **Unified Traceability & `@ID` Engine:** Stable, never-reused IDs (`SCH-01`, `RES-01.fn`, `ROLE-01`, `FEAT-01`, `REQ-01.1`, `SHL-01`, `CMP-01`, `MOD-01`, `ADR-01`, `CLR-01`, `TOK-01`, `RULE-01`, `AST-01`, `DOC-01`, `SCR-01`) with inline `@` autocomplete, clickable badges, deep links (`#p=<slug>&id=<ID>`), Quick Search (`Ctrl/Cmd+K`), and live **Used by** backlinks.
 - **Interactive System, Schema & Module Graphs:** Pan, zoom, auto-layout, filter by node type, inspect relationships (including `slot` embedding and 1-level sub-features), and jump directly to edit any node.
 - **Structured Specs Without Bloat:**
-  - **Overview, Terminology, Pages & Scripts:** Flexible bulleted tech stack/cross-cutting concerns, ADRs, standalone Glossary, catch-all Markdown **Pages** (`DOC-XX`), and free-form **Scripts & Utilities** (`SCR-XX`) with 1-click Copy command buttons.
+  - **Overview, Terminology, Pages, Scripts & Queue:** Flexible bulleted tech stack/cross-cutting concerns, ADRs, standalone Glossary, catch-all Markdown **Pages** (`DOC-XX`), free-form **Scripts & Utilities** (`SCR-XX`) with 1-click Copy command buttons, and a browser-local **Work Queue** (`Bug` / `Change` / `Draft`) with 4-step status cycling and batch agent prompt generation.
   - **Schemas:** Tabular `TypeRef` editor with `ref(SCH-XX)` (reference-only, never duplicated sub-objects).
   - **Resources & Roles:** External APIs/hardware/services with typed function inputs/returns, plus persona boundaries.
   - **Features & Requirements:** 3-pane editor with optional 1-level Sub-Features, Requirement tags/virtual groups, and `Group by Tag`.

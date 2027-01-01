@@ -434,6 +434,7 @@ export type NavSection =
   | 'terminology'
   | 'pages'
   | 'scripts'
+  | 'queue'
   | 'graph'
   | 'schemas'
   | 'resources'
@@ -444,6 +445,22 @@ export type NavSection =
   | 'modules'
   | 'health'
   | 'export';
+
+export type WorkItemKind = 'bug' | 'change' | 'draft';
+export type WorkItemStatus = 'open' | 'queued' | 'in_progress' | 'done';
+
+export interface WorkItem {
+  id: string;                 // 'WI-01' (kind-neutral monotonic ID)
+  kind: WorkItemKind;
+  status: WorkItemStatus;
+  title: string;
+  description: string;        // Markdown + inline @ID mentions
+  linkedIds: string[];        // Explicit tagged spec IDs
+  expectedBehavior?: string;  // Optional repro / expected behavior (mainly for bugs)
+  resolutionNote?: string;    // Optional fix / spec-update note
+  createdAt: string;
+  updatedAt: string;
+}
 
 export type UiUxTab = 'shells' | 'components' | 'preview';
 export type DesignTab = 'palette' | 'tokens' | 'rules' | 'assets';

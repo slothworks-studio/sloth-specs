@@ -63,7 +63,7 @@ export const QuickHelpModal: React.FC<QuickHelpModalProps> = ({ open, onClose })
               Suggested Workflow
             </h3>
             <p>
-              <strong>Overview</strong> (summary, tech stack, ADRs) → <strong>Terminology, Pages &amp; Scripts</strong> →{' '}
+              <strong>Overview</strong> (summary, tech stack, ADRs) → <strong>Terminology, Pages, Scripts &amp; Queue</strong> (local-only bugs, changes &amp; prompt generator) →{' '}
               <strong>Schemas, Resources &amp; Roles</strong> →{' '}
               <strong>Features &amp; Requirements</strong> (1-level sub-features + tags) →{' '}
               <strong>UI / UX &amp; Design System</strong> (square-grid wireframes, slot nesting, palette, tokens, mockups) →{' '}

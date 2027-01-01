@@ -6,6 +6,7 @@ import { OverviewView } from './views/OverviewView';
 import { TerminologyView } from './views/TerminologyView';
 import { PagesView } from './views/PagesView';
 import { ScriptsView } from './views/ScriptsView';
+import { QueueView } from './views/QueueView';
 import { SystemGraphView } from './views/SystemGraphView';
 import { SchemasView } from './views/SchemasView';
 import { ResourcesView } from './views/ResourcesView';
@@ -64,6 +65,7 @@ const ActiveScreen: React.FC = () => {
           {activeNav === 'terminology' && <TerminologyView />}
           {activeNav === 'pages' && <PagesView />}
           {activeNav === 'scripts' && <ScriptsView />}
+          {activeNav === 'queue' && <QueueView />}
           {activeNav === 'graph' && <SystemGraphView />}
           {activeNav === 'schemas' && <SchemasView />}
           {activeNav === 'resources' && <ResourcesView />}

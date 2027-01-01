@@ -378,6 +378,67 @@ async function main() {
         assert.equal(await page.locator('[data-script-card]').count(), 4);
         console.log('  OK: Scripts & Utilities (SCR-XX) free-form view, 1-click copy & drawer CRUD verified');
 
+        // Work Queue (browser-local bugs, changes, drafts + status cycling + prompt generator)
+        await page.locator('aside nav').getByRole('button', { name: /Queue/ }).click();
+        await page.getByRole('heading', { name: 'Work Queue' }).waitFor({ state: 'visible' });
+        assert.equal(await page.locator('select').count(), 0, 'Expected zero unstyled <select> in Queue');
+        await page.getByRole('button', { name: 'Bug', exact: true }).click();
+        const queueDrawer = page.getByTestId('editor-drawer');
+        await queueDrawer.waitFor({ state: 'visible' });
+        await queueDrawer.getByLabel('Work item title').fill('Divide by zero leaves pending operator');
+        await queueDrawer.getByLabel('Work item description').fill('Fails on @SCH-01 when pressing equals.');
+        await queueDrawer.getByLabel('Expected behavior').fill('Clear pendingOp on error.');
+        await queueDrawer.getByRole('button', { name: /Tag @REQ/ }).click();
+        await queueDrawer.getByPlaceholder('Filter by name or ID...').fill('REQ-01.2');
+        await queueDrawer.getByRole('button', { name: /REQ-01\.2/ }).click();
+        await queueDrawer.getByRole('button', { name: 'Close editor' }).click();
+        await queueDrawer.waitFor({ state: 'hidden' });
+
+        // 1-click status cycle Open -> Queued -> In Progress -> Done -> Open
+        const wi1StatusBtn = page.locator('[data-status-toggle="WI-01"]');
+        assert.equal((await wi1StatusBtn.innerText()).trim(), 'Open');
+        await wi1StatusBtn.click();
+        assert.equal((await wi1StatusBtn.innerText()).trim(), 'Queued');
+        await wi1StatusBtn.click();
+        assert.equal((await wi1StatusBtn.innerText()).trim(), 'In Progress');
+        await wi1StatusBtn.click();
+        assert.equal((await wi1StatusBtn.innerText()).trim(), 'Done');
+        await wi1StatusBtn.click();
+        assert.equal((await wi1StatusBtn.innerText()).trim(), 'Open');
+
+        // Add a Change item and test batch prompt generation
+        await page.getByRole('button', { name: 'Change', exact: true }).click();
+        await queueDrawer.waitFor({ state: 'visible' });
+        await queueDrawer.getByLabel('Work item title').fill('Add unit converter panel');
+        await queueDrawer.getByLabel('Work item description').fill('Extend @FEAT-01 and @SHL-01.');
+        await queueDrawer.getByRole('button', { name: 'Close editor' }).click();
+        await queueDrawer.waitFor({ state: 'hidden' });
+        await assertNoOverlaps(page, 'Work Queue');
+
+        await page.getByTestId('generate-prompt-btn').click();
+        const promptModal = page.getByTestId('prompt-preview-modal');
+        await promptModal.waitFor({ state: 'visible' });
+        const promptVal = await promptModal.getByLabel('Generated agent prompt').inputValue();
+        assert.ok(promptVal.includes('WI-01') && promptVal.includes('WI-02'), 'Expected both items in batch prompt');
+        assert.ok(promptVal.includes('**REQ-01.2**') && promptVal.includes('**SCH-01 — CalcState**'), 'Expected resolved spec context');
+        assert.ok(promptVal.includes('#p=rustcalc&id=REQ-01.2'), 'Expected deep link inside prompt');
+        await promptModal.locator('[data-prompt-mode="fix_bugs"]').click();
+        assert.ok((await promptModal.getByLabel('Generated agent prompt').inputValue()).includes('Do **not** silently alter requirements'));
+        await promptModal.getByTestId('copy-generated-prompt-btn').click();
+        await promptModal.getByRole('button', { name: 'Copied', exact: true }).waitFor({ state: 'visible' });
+        await promptModal.getByRole('button', { name: 'Close prompt preview' }).click();
+        await promptModal.waitFor({ state: 'hidden' });
+
+        // Fix Bugs defaults to marking copied items In Progress -> verify Hide Done / Clear Done cleanly
+        await page.locator('[data-status-toggle="WI-01"]').click(); // Done
+        await page.locator('[data-status-toggle="WI-02"]').click(); // Done
+        await page.getByRole('button', { name: /Hide Done/ }).click();
+        assert.equal(await page.locator('[data-work-item]').count(), 0);
+        await page.getByRole('button', { name: /Hide Done/ }).click();
+        await page.getByRole('button', { name: 'Clear Done', exact: true }).click();
+        assert.equal(await page.locator('[data-work-item]').count(), 0);
+        console.log('  OK: Work Queue CRUD, tagging, 4-step status cycling, batch prompt generator & Hide/Clear Done verified');
+
         // Deep link hash navigation checks
         await page.evaluate(() => {
           window.location.hash = '#p=rustcalc&id=REQ-01.2';
@@ -743,11 +804,12 @@ async function main() {
             req.onerror = () => reject(req.error);
           });
         });
-        assert.equal(idbInfo.version, 2, `Expected IndexedDB v2, got ${idbInfo.version}`);
+        assert.equal(idbInfo.version, 3, `Expected IndexedDB v3, got ${idbInfo.version}`);
         assert.ok(idbInfo.stores.includes('folderHandles'), `Expected folderHandles store, got: ${idbInfo.stores.join(', ')}`);
+        assert.ok(idbInfo.stores.includes('workItems'), `Expected workItems store, got: ${idbInfo.stores.join(', ')}`);
         assert.equal(idbInfo.schemaVersion, 3, `Expected project upgraded to schemaVersion 3, got ${idbInfo.schemaVersion}`);
         assert.equal(upErrors.length, 0, `IDB upgrade errors: ${upErrors.join(' | ')}`);
-        console.log('  OK: IndexedDB v1 -> v2 upgrade & v2 -> v3 project auto-migration verified');
+        console.log('  OK: IndexedDB v1 -> v3 upgrade (folderHandles + workItems) & v2 -> v3 project auto-migration verified');
         await upgradeContext.close();
       } finally {
         server.close();

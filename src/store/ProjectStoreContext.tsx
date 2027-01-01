@@ -5,9 +5,12 @@ import {
   type NavSection,
   type SlothSpecsProject,
   type UiUxTab,
+  type WorkItem,
+  type WorkItemKind,
+  type WorkItemStatus,
 } from '../model/types';
 import { createBlankProject, createSampleProject } from '../model/sampleProject';
-import { makeProjectId, normalizeProject, slugify } from '../model/ids';
+import { makeProjectId, normalizeProject, pad2, slugify } from '../model/ids';
 import {
   buildEntityDeepLink,
   buildEntityHash,
@@ -21,8 +24,10 @@ import {
   getStorageBackendName,
   getStorageWarning,
   loadAllProjectsWithMigrationInfo,
+  loadWorkItems,
   saveFolderHandle,
   saveProject,
+  saveWorkItems,
   setMeta,
   type FilePickerHandle,
 } from './storage';
@@ -137,6 +142,16 @@ interface ProjectStoreValue {
   resolveFolderConflict: (choice: 'disk' | 'local') => Promise<void>;
   unlinkProjectFolder: () => Promise<void>;
   ejectProjectFolder: () => Promise<boolean>;
+  workItems: WorkItem[];
+  workItemCounter: number;
+  addWorkItem: (kind: WorkItemKind) => string;
+  updateWorkItem: (id: string, patch: Partial<Omit<WorkItem, 'id' | 'createdAt'>>) => void;
+  cycleWorkItemStatus: (id: string) => void;
+  setWorkItemsStatus: (ids: string[], status: WorkItemStatus) => void;
+  reorderWorkItems: (from: number, to: number) => void;
+  deleteWorkItem: (id: string) => void;
+  clearDoneWorkItems: () => void;
+  replaceWorkQueue: (record: { counter: number; items: WorkItem[] }) => void;
   searchOpen: boolean;
   setSearchOpen: (open: boolean) => void;
   lastSavedAt: string | null;
@@ -204,6 +219,12 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const [searchOpen, setSearchOpen] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  // Browser-local Work Queue state (never written to docs/sloth-specs.json)
+  const [workItems, setWorkItems] = useState<WorkItem[]>([]);
+  const [workItemCounter, setWorkItemCounter] = useState(0);
+  const workItemCounterRef = useRef(0);
+  const workSaveTimerRef = useRef<number | null>(null);
 
   // Folder sync state
   const [folderStatus, setFolderStatus] = useState<FolderSyncStatus>('unlinked');
@@ -1021,6 +1042,10 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
         window.clearTimeout(folderSyncTimerRef.current);
         folderSyncTimerRef.current = null;
       }
+      if (id === activeId && workSaveTimerRef.current !== null) {
+        window.clearTimeout(workSaveTimerRef.current);
+        workSaveTimerRef.current = null;
+      }
       deleteProjectById(id).catch(() => {});
       setProjects(remaining);
       setPast([]);
@@ -1031,6 +1056,9 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setFolderStatus('unlinked');
         setFolderName(null);
         setFolderConflict(null);
+        setWorkItems([]);
+        setWorkItemCounter(0);
+        workItemCounterRef.current = 0;
       }
       if (remaining.length === 0) {
         setActiveId(null);
@@ -1319,6 +1347,182 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
     }
   }, [activeProject, activeId, pushToast]);
 
+  // Load browser-local Work Queue whenever active project changes
+  useEffect(() => {
+    if (!ready) return;
+    if (workSaveTimerRef.current !== null) {
+      window.clearTimeout(workSaveTimerRef.current);
+      workSaveTimerRef.current = null;
+    }
+    if (!activeId) {
+      setWorkItems([]);
+      setWorkItemCounter(0);
+      workItemCounterRef.current = 0;
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const record = await loadWorkItems(activeId);
+        if (cancelled) return;
+        setWorkItems(record.items);
+        setWorkItemCounter(record.counter);
+        workItemCounterRef.current = record.counter;
+      } catch {
+        if (cancelled) return;
+        setWorkItems([]);
+        setWorkItemCounter(0);
+        workItemCounterRef.current = 0;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, activeId]);
+
+  const scheduleWorkSave = useCallback((projectId: string, counter: number, items: WorkItem[]) => {
+    if (!projectId) return;
+    if (workSaveTimerRef.current !== null) {
+      window.clearTimeout(workSaveTimerRef.current);
+    }
+    workSaveTimerRef.current = window.setTimeout(() => {
+      saveWorkItems({ projectId, counter, items }).catch(() => {});
+    }, 250);
+  }, []);
+
+  const addWorkItem = useCallback(
+    (kind: WorkItemKind): string => {
+      if (!activeId) return '';
+      const nextNum = workItemCounterRef.current + 1;
+      workItemCounterRef.current = nextNum;
+      const id = `WI-${pad2(nextNum)}`;
+      const now = new Date().toISOString();
+      const item: WorkItem = {
+        id,
+        kind,
+        status: 'open',
+        title: '',
+        description: '',
+        linkedIds: [],
+        expectedBehavior: '',
+        resolutionNote: '',
+        createdAt: now,
+        updatedAt: now,
+      };
+      setWorkItemCounter(nextNum);
+      setWorkItems((prev) => {
+        const next = [item, ...prev];
+        scheduleWorkSave(activeId, nextNum, next);
+        return next;
+      });
+      return id;
+    },
+    [activeId, scheduleWorkSave],
+  );
+
+  const updateWorkItem = useCallback(
+    (id: string, patch: Partial<Omit<WorkItem, 'id' | 'createdAt'>>) => {
+      if (!activeId) return;
+      const now = new Date().toISOString();
+      setWorkItems((prev) => {
+        const next = prev.map((item) =>
+          item.id === id ? { ...item, ...patch, updatedAt: now } : item,
+        );
+        scheduleWorkSave(activeId, workItemCounterRef.current, next);
+        return next;
+      });
+    },
+    [activeId, scheduleWorkSave],
+  );
+
+  const WORK_STATUS_ORDER: ReadonlyArray<WorkItemStatus> = [
+    'open',
+    'queued',
+    'in_progress',
+    'done',
+  ];
+
+  const cycleWorkItemStatus = useCallback(
+    (id: string) => {
+      if (!activeId) return;
+      const now = new Date().toISOString();
+      setWorkItems((prev) => {
+        const next = prev.map((item) => {
+          if (item.id !== id) return item;
+          const idx = WORK_STATUS_ORDER.indexOf(item.status);
+          const nextStatus = WORK_STATUS_ORDER[(idx + 1) % WORK_STATUS_ORDER.length];
+          return { ...item, status: nextStatus, updatedAt: now };
+        });
+        scheduleWorkSave(activeId, workItemCounterRef.current, next);
+        return next;
+      });
+    },
+    [activeId, scheduleWorkSave],
+  );
+
+  const setWorkItemsStatus = useCallback(
+    (ids: string[], status: WorkItemStatus) => {
+      if (!activeId || ids.length === 0) return;
+      const idSet = new Set(ids);
+      const now = new Date().toISOString();
+      setWorkItems((prev) => {
+        const next = prev.map((item) =>
+          idSet.has(item.id) ? { ...item, status, updatedAt: now } : item,
+        );
+        scheduleWorkSave(activeId, workItemCounterRef.current, next);
+        return next;
+      });
+    },
+    [activeId, scheduleWorkSave],
+  );
+
+  const reorderWorkItems = useCallback(
+    (from: number, to: number) => {
+      if (!activeId || from === to) return;
+      setWorkItems((prev) => {
+        if (from < 0 || from >= prev.length || to < 0 || to >= prev.length) return prev;
+        const next = [...prev];
+        const [moved] = next.splice(from, 1);
+        next.splice(to, 0, moved);
+        scheduleWorkSave(activeId, workItemCounterRef.current, next);
+        return next;
+      });
+    },
+    [activeId, scheduleWorkSave],
+  );
+
+  const deleteWorkItem = useCallback(
+    (id: string) => {
+      if (!activeId) return;
+      setWorkItems((prev) => {
+        const next = prev.filter((item) => item.id !== id);
+        scheduleWorkSave(activeId, workItemCounterRef.current, next);
+        return next;
+      });
+    },
+    [activeId, scheduleWorkSave],
+  );
+
+  const clearDoneWorkItems = useCallback(() => {
+    if (!activeId) return;
+    setWorkItems((prev) => {
+      const next = prev.filter((item) => item.status !== 'done');
+      scheduleWorkSave(activeId, workItemCounterRef.current, next);
+      return next;
+    });
+  }, [activeId, scheduleWorkSave]);
+
+  const replaceWorkQueue = useCallback(
+    (record: { counter: number; items: WorkItem[] }) => {
+      if (!activeId) return;
+      workItemCounterRef.current = record.counter;
+      setWorkItemCounter(record.counter);
+      setWorkItems(record.items);
+      saveWorkItems({ projectId: activeId, counter: record.counter, items: record.items }).catch(() => {});
+    },
+    [activeId],
+  );
+
   const value: ProjectStoreValue = {
     ready,
     storageBackend,
@@ -1368,6 +1572,16 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
     resolveFolderConflict,
     unlinkProjectFolder,
     ejectProjectFolder,
+    workItems,
+    workItemCounter,
+    addWorkItem,
+    updateWorkItem,
+    cycleWorkItemStatus,
+    setWorkItemsStatus,
+    reorderWorkItems,
+    deleteWorkItem,
+    clearDoneWorkItems,
+    replaceWorkQueue,
     searchOpen,
     setSearchOpen,
     lastSavedAt,

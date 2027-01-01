@@ -1,14 +1,16 @@
-import type { SlothSpecsProject } from '../model/types';
+import type { SlothSpecsProject, WorkItem } from '../model/types';
 import { validateProjectJson } from '../model/ids';
 import { migrateProject } from '../model/migrations';
 
 const DB_NAME = 'sloth-specs-db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_PROJECTS = 'projects';
 const STORE_META = 'meta';
 const STORE_FOLDER_HANDLES = 'folderHandles';
+const STORE_WORK_ITEMS = 'workItems';
 const LS_PROJECTS_KEY = 'sloth-specs:projects:v1';
 const LS_META_KEY = 'sloth-specs:meta:v1';
+const LS_WORK_ITEMS_KEY = 'sloth-specs:work-items:v1';
 const LS_PROBE_KEY = '__sloth_specs_probe';
 
 const LEGACY_DB_NAME = 'quick-specs-db';
@@ -24,6 +26,7 @@ const IDB_BLOCKED_GRACE_MS = 1500;
 const memoryProjects = new Map<string, SlothSpecsProject>();
 const memoryMeta = new Map<string, string>();
 const memoryFolderHandles = new Map<string, StoredFolderRecord>();
+const memoryWorkItems = new Map<string, WorkItemQueueRecord>();
 let resolvedBackend: BackendKind | null = null;
 let dbPromise: Promise<IDBDatabase> | null = null;
 let detectPromise: Promise<BackendKind> | null = null;
@@ -36,6 +39,12 @@ export interface StoredFolderRecord {
   folderName: string;
   handle: unknown;
   updatedAt: string;
+}
+
+export interface WorkItemQueueRecord {
+  projectId: string;
+  counter: number;
+  items: WorkItem[];
 }
 
 export function getStorageWarning(): string | null {
@@ -70,6 +79,7 @@ export function __resetStorageForTesting(): void {
   memoryProjects.clear();
   memoryMeta.clear();
   memoryFolderHandles.clear();
+  memoryWorkItems.clear();
 }
 
 function requestStoragePersistenceOnce(): void {
@@ -135,6 +145,9 @@ function openIdb(name = DB_NAME, version = DB_VERSION): Promise<IDBDatabase> {
         }
         if (!db.objectStoreNames.contains(STORE_FOLDER_HANDLES)) {
           db.createObjectStore(STORE_FOLDER_HANDLES, { keyPath: 'projectId' });
+        }
+        if (!db.objectStoreNames.contains(STORE_WORK_ITEMS)) {
+          db.createObjectStore(STORE_WORK_ITEMS, { keyPath: 'projectId' });
         }
       };
       req.onsuccess = () => finishResolve(req.result);
@@ -475,6 +488,7 @@ export async function saveProject(project: SlothSpecsProject): Promise<void> {
 
 export async function deleteProjectById(projectId: string): Promise<void> {
   await deleteFolderHandle(projectId).catch(() => {});
+  await deleteWorkItems(projectId).catch(() => {});
   const backend = await detectBackend();
   if (backend === 'indexeddb') {
     const db = await openIdb();
@@ -723,6 +737,200 @@ export async function importProjectJsonFile(
     const text = await file.text();
     const parsed = JSON.parse(text) as unknown;
     return validateProjectJson(parsed);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? `Invalid JSON: ${err.message}` : 'Failed to parse JSON file.',
+    };
+  }
+}
+
+function normalizeWorkQueueRecord(projectId: string, raw: unknown): WorkItemQueueRecord {
+  if (!raw || typeof raw !== 'object') {
+    return { projectId, counter: 0, items: [] };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  const items: WorkItem[] = rawItems
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => ({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : 'WI-01',
+      kind:
+        item.kind === 'bug' || item.kind === 'change' || item.kind === 'draft'
+          ? item.kind
+          : 'change',
+      status:
+        item.status === 'open' ||
+        item.status === 'queued' ||
+        item.status === 'in_progress' ||
+        item.status === 'done'
+          ? item.status
+          : 'open',
+      title: typeof item.title === 'string' ? item.title : '',
+      description: typeof item.description === 'string' ? item.description : '',
+      linkedIds: Array.isArray(item.linkedIds)
+        ? item.linkedIds.filter((v): v is string => typeof v === 'string')
+        : [],
+      expectedBehavior:
+        typeof item.expectedBehavior === 'string' ? item.expectedBehavior : undefined,
+      resolutionNote:
+        typeof item.resolutionNote === 'string' ? item.resolutionNote : undefined,
+      createdAt:
+        typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
+      updatedAt:
+        typeof item.updatedAt === 'string' ? item.updatedAt : new Date().toISOString(),
+    }));
+
+  let maxCounter =
+    typeof obj.counter === 'number' && Number.isFinite(obj.counter) && obj.counter >= 0
+      ? Math.floor(obj.counter)
+      : 0;
+  for (const item of items) {
+    const m = /^WI-(\d+)$/.exec(item.id);
+    if (m) {
+      const num = Number.parseInt(m[1], 10);
+      if (Number.isFinite(num) && num > maxCounter) maxCounter = num;
+    }
+  }
+  return { projectId, counter: maxCounter, items };
+}
+
+function readLsWorkItemsMap(): Record<string, WorkItemQueueRecord> {
+  try {
+    const raw = localStorage.getItem(LS_WORK_ITEMS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, WorkItemQueueRecord>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function loadWorkItems(projectId: string): Promise<WorkItemQueueRecord> {
+  if (!projectId) return { projectId: '', counter: 0, items: [] };
+  const backend = await detectBackend();
+  if (backend === 'indexeddb') {
+    try {
+      const db = await openIdb();
+      if (db.objectStoreNames.contains(STORE_WORK_ITEMS)) {
+        const raw = await withTimeout(
+          new Promise<unknown>((resolve, reject) => {
+            const tx = db.transaction(STORE_WORK_ITEMS, 'readonly');
+            const req = tx.objectStore(STORE_WORK_ITEMS).get(projectId);
+            req.onsuccess = () => resolve(req.result ?? null);
+            req.onerror = () => reject(req.error);
+          }),
+          IDB_TIMEOUT_MS,
+          'IndexedDB loadWorkItems',
+        );
+        return normalizeWorkQueueRecord(projectId, raw);
+      }
+    } catch {
+      // Fall back to memory map
+    }
+  }
+  if (backend === 'localstorage') {
+    const map = readLsWorkItemsMap();
+    return normalizeWorkQueueRecord(projectId, map[projectId]);
+  }
+  return normalizeWorkQueueRecord(projectId, memoryWorkItems.get(projectId));
+}
+
+export async function saveWorkItems(record: WorkItemQueueRecord): Promise<void> {
+  if (!record.projectId) return;
+  const backend = await detectBackend();
+  if (backend === 'indexeddb') {
+    try {
+      const db = await openIdb();
+      if (db.objectStoreNames.contains(STORE_WORK_ITEMS)) {
+        await withTimeout(
+          new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(STORE_WORK_ITEMS, 'readwrite');
+            tx.objectStore(STORE_WORK_ITEMS).put(record);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          }),
+          IDB_TIMEOUT_MS,
+          'IndexedDB saveWorkItems',
+        );
+        return;
+      }
+    } catch {
+      memoryWorkItems.set(record.projectId, record);
+      return;
+    }
+  }
+  if (backend === 'localstorage') {
+    try {
+      const map = readLsWorkItemsMap();
+      map[record.projectId] = record;
+      localStorage.setItem(LS_WORK_ITEMS_KEY, JSON.stringify(map));
+    } catch {
+      memoryWorkItems.set(record.projectId, record);
+    }
+    return;
+  }
+  memoryWorkItems.set(record.projectId, record);
+}
+
+export async function deleteWorkItems(projectId: string): Promise<void> {
+  memoryWorkItems.delete(projectId);
+  const backend = await detectBackend();
+  if (backend === 'indexeddb') {
+    try {
+      const db = await openIdb();
+      if (db.objectStoreNames.contains(STORE_WORK_ITEMS)) {
+        await withTimeout(
+          new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(STORE_WORK_ITEMS, 'readwrite');
+            tx.objectStore(STORE_WORK_ITEMS).delete(projectId);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          }),
+          IDB_TIMEOUT_MS,
+          'IndexedDB deleteWorkItems',
+        );
+      }
+    } catch {
+      // Non-fatal
+    }
+    return;
+  }
+  if (backend === 'localstorage') {
+    try {
+      const map = readLsWorkItemsMap();
+      delete map[projectId];
+      localStorage.setItem(LS_WORK_ITEMS_KEY, JSON.stringify(map));
+    } catch {
+      // Non-fatal
+    }
+  }
+}
+
+export function exportWorkQueueJsonFile(projectSlug: string, record: WorkItemQueueRecord): void {
+  triggerDownload(
+    JSON.stringify({ counter: record.counter, items: record.items }, null, 2),
+    `${projectSlug || 'project'}-work-queue.json`,
+    'application/json',
+  );
+}
+
+export async function importWorkQueueJsonFile(
+  file: File,
+  projectId: string,
+): Promise<{ ok: true; record: WorkItemQueueRecord } | { ok: false; error: string }> {
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: 'Queue JSON must be an object with an "items" array.' };
+    }
+    if (!Array.isArray((parsed as Record<string, unknown>).items)) {
+      return { ok: false, error: 'Queue JSON is missing required "items" array.' };
+    }
+    return { ok: true, record: normalizeWorkQueueRecord(projectId, parsed) };
   } catch (err) {
     return {
       ok: false,
