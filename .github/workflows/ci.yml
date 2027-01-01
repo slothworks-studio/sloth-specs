@@ -1,23 +1,117 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sloth-specs-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  WRANGLER_SEND_METRICS: "false"
 
 jobs:
   verify:
+    name: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          node-version: 22
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
           cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build:deploy
-      - run: npm run verify:singlefile
-      - run: npm run verify:pwa
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build deploy bundle
+        run: npm run build
+
+      - name: Verify single-file build
+        run: npm run verify:singlefile
+
+      - name: Verify PWA bundle
+        run: npm run verify:pwa
+
+      - name: Wrangler dry-run check
+        run: npx wrangler deploy --dry-run
+
+  deploy:
+    name: deploy
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check Cloudflare deploy credentials
+        id: cf-auth
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping deploy: configure CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets on slothworks-studio/sloth-specs to enable automatic deploys on push to main."
+          fi
+
+      - name: Checkout
+        if: steps.cf-auth.outputs.configured == 'true'
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        if: steps.cf-auth.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        if: steps.cf-auth.outputs.configured == 'true'
+        run: npm ci
+
+      - name: Build deploy bundle
+        if: steps.cf-auth.outputs.configured == 'true'
+        run: npm run build
+
+      - name: Deploy to Cloudflare Workers
+        if: steps.cf-auth.outputs.configured == 'true'
+        run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Post-deploy smoke test
+        if: steps.cf-auth.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          http_headers="$(curl -sI http://specs.slothworks.studio/)"
+          echo "$http_headers" | head -n 1 | grep -q ' 301'
+          echo "$http_headers" | grep -qi '^location: https://specs.slothworks.studio/'
+          curl -fsS https://specs.slothworks.studio/ | grep -q '<title>Sloth Specs</title>'
+          curl -fsSI https://specs.slothworks.studio/manifest.webmanifest | grep -qi '^cache-control:.*max-age=0'
+          curl -fsSI https://specs.slothworks.studio/sw.js | grep -qi '^cache-control:.*max-age=0'
+          curl -fsSI https://specs.slothworks.studio/downloads/sloth-specs.html | grep -qi '^content-disposition:.*attachment'
+          echo "Smoke test passed for https://specs.slothworks.studio"

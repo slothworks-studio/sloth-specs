@@ -26,7 +26,8 @@
     "verify:singlefile": "node scripts/ss.mjs verify-singlefile",
     "verify:pwa": "node scripts/ss.mjs verify-pwa",
     "verify:e2e": "node scripts/ss.mjs verify-e2e",
-    "verify:all": "node scripts/ss.mjs verify-all"
+    "verify:all": "node scripts/ss.mjs verify-all",
+    "deploy": "wrangler deploy"
   },
   "dependencies": {
     "jszip": "^3.10.1",
@@ -46,6 +47,7 @@
     "vite": "^6.3.5",
     "vite-plugin-pwa": "^1.0.0",
     "vite-plugin-singlefile": "^2.2.0",
-    "vitest": "^3.1.4"
+    "vitest": "^3.1.4",
+    "wrangler": "^4.177.0"
   }
 }
