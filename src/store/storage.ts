@@ -18,13 +18,18 @@ const META_MIGRATED_KEY = 'migratedFromQuickSpecs';
 
 type BackendKind = 'indexeddb' | 'localstorage' | 'memory';
 
+const IDB_TIMEOUT_MS = 4000;
+const IDB_BLOCKED_GRACE_MS = 1500;
+
 const memoryProjects = new Map<string, SlothSpecsProject>();
 const memoryMeta = new Map<string, string>();
 const memoryFolderHandles = new Map<string, StoredFolderRecord>();
 let resolvedBackend: BackendKind | null = null;
 let dbPromise: Promise<IDBDatabase> | null = null;
+let detectPromise: Promise<BackendKind> | null = null;
 let migrationPromise: Promise<void> | null = null;
 let persistRequested = false;
+let storageWarning: string | null = null;
 
 export interface StoredFolderRecord {
   projectId: string;
@@ -33,11 +38,35 @@ export interface StoredFolderRecord {
   updatedAt: string;
 }
 
+export function getStorageWarning(): string | null {
+  return storageWarning;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 export function __resetStorageForTesting(): void {
   resolvedBackend = null;
   dbPromise = null;
+  detectPromise = null;
   migrationPromise = null;
   persistRequested = false;
+  storageWarning = null;
   memoryProjects.clear();
   memoryMeta.clear();
   memoryFolderHandles.clear();
@@ -53,10 +82,46 @@ function requestStoragePersistenceOnce(): void {
 
 function openIdb(name = DB_NAME, version = DB_VERSION): Promise<IDBDatabase> {
   if (name === DB_NAME && dbPromise) return dbPromise;
-  const promise = new Promise<IDBDatabase>((resolve, reject) => {
+  const rawPromise = new Promise<IDBDatabase>((resolve, reject) => {
+    let settled = false;
+    let blockedTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const finishResolve = (db: IDBDatabase) => {
+      if (settled) {
+        try {
+          db.close();
+        } catch {
+          // Ignore close error on late open
+        }
+        return;
+      }
+      settled = true;
+      if (blockedTimer !== null) clearTimeout(blockedTimer);
+      db.onversionchange = () => {
+        try {
+          db.close();
+        } catch {
+          // Ignore close error
+        }
+        if (name === DB_NAME) dbPromise = null;
+      };
+      db.onclose = () => {
+        if (name === DB_NAME) dbPromise = null;
+      };
+      resolve(db);
+    };
+
+    const finishReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      if (blockedTimer !== null) clearTimeout(blockedTimer);
+      if (name === DB_NAME) dbPromise = null;
+      reject(err);
+    };
+
     try {
       if (typeof indexedDB === 'undefined') {
-        reject(new Error('IndexedDB unavailable'));
+        finishReject(new Error('IndexedDB unavailable'));
         return;
       }
       const req = indexedDB.open(name, version);
@@ -72,42 +137,76 @@ function openIdb(name = DB_NAME, version = DB_VERSION): Promise<IDBDatabase> {
           db.createObjectStore(STORE_FOLDER_HANDLES, { keyPath: 'projectId' });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'));
-      req.onblocked = () => reject(new Error('IndexedDB open blocked'));
+      req.onsuccess = () => finishResolve(req.result);
+      req.onerror = () => finishReject(req.error ?? new Error('IndexedDB open failed'));
+      req.onblocked = () => {
+        if (name === DB_NAME) {
+          storageWarning =
+            'IndexedDB upgrade is blocked by another open Sloth Specs tab/window. Close other tabs and reload to access saved specs.';
+        }
+        if (blockedTimer === null) {
+          blockedTimer = setTimeout(() => {
+            finishReject(new Error('IndexedDB open blocked'));
+          }, IDB_BLOCKED_GRACE_MS);
+        }
+      };
     } catch (err) {
-      reject(err);
+      finishReject(err instanceof Error ? err : new Error('IndexedDB open failed'));
     }
   });
-  if (name === DB_NAME) dbPromise = promise;
-  return promise;
+
+  const timedPromise = withTimeout(rawPromise, IDB_TIMEOUT_MS, 'IndexedDB open').catch((err) => {
+    if (name === DB_NAME) {
+      dbPromise = null;
+      if (!storageWarning) {
+        storageWarning =
+          'IndexedDB timed out while opening — close other Sloth Specs tabs and reload, or continue in fallback storage.';
+      }
+    }
+    throw err;
+  });
+
+  if (name === DB_NAME) dbPromise = timedPromise;
+  return timedPromise;
 }
 
 async function idbGetMeta(db: IDBDatabase, key: string): Promise<string | undefined> {
-  return new Promise<string | undefined>((resolve, reject) => {
-    const tx = db.transaction(STORE_META, 'readonly');
-    const req = tx.objectStore(STORE_META).get(key);
-    req.onsuccess = () => resolve(req.result?.value as string | undefined);
-    req.onerror = () => reject(req.error);
-  });
+  return withTimeout(
+    new Promise<string | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readonly');
+      const req = tx.objectStore(STORE_META).get(key);
+      req.onsuccess = () => resolve(req.result?.value as string | undefined);
+      req.onerror = () => reject(req.error);
+    }),
+    IDB_TIMEOUT_MS,
+    'IndexedDB getMeta',
+  );
 }
 
 async function idbSetMeta(db: IDBDatabase, key: string, value: string): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_META, 'readwrite');
-    tx.objectStore(STORE_META).put({ key, value });
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  return withTimeout(
+    new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readwrite');
+      tx.objectStore(STORE_META).put({ key, value });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    }),
+    IDB_TIMEOUT_MS,
+    'IndexedDB setMeta',
+  );
 }
 
 async function idbGetAllProjects(db: IDBDatabase): Promise<SlothSpecsProject[]> {
-  return new Promise<SlothSpecsProject[]>((resolve, reject) => {
-    const tx = db.transaction(STORE_PROJECTS, 'readonly');
-    const req = tx.objectStore(STORE_PROJECTS).getAll();
-    req.onsuccess = () => resolve((req.result as SlothSpecsProject[]) ?? []);
-    req.onerror = () => reject(req.error);
-  });
+  return withTimeout(
+    new Promise<SlothSpecsProject[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_PROJECTS, 'readonly');
+      const req = tx.objectStore(STORE_PROJECTS).getAll();
+      req.onsuccess = () => resolve((req.result as SlothSpecsProject[]) ?? []);
+      req.onerror = () => reject(req.error);
+    }),
+    IDB_TIMEOUT_MS,
+    'IndexedDB getAllProjects',
+  );
 }
 
 async function idbGetAllMeta(db: IDBDatabase): Promise<Array<{ key: string; value: string }>> {
@@ -143,12 +242,16 @@ async function migrateLegacyStorage(backend: BackendKind): Promise<void> {
     const currentProjects = await idbGetAllProjects(db);
     if (currentProjects.length === 0 && (await legacyIdbExists())) {
       try {
-        const legacyDb = await new Promise<IDBDatabase>((resolve, reject) => {
-          const req = indexedDB.open(LEGACY_DB_NAME);
-          req.onsuccess = () => resolve(req.result);
-          req.onerror = () => reject(req.error ?? new Error('Legacy DB open failed'));
-          req.onblocked = () => reject(new Error('Legacy DB open blocked'));
-        });
+        const legacyDb = await withTimeout(
+          new Promise<IDBDatabase>((resolve, reject) => {
+            const req = indexedDB.open(LEGACY_DB_NAME);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error ?? new Error('Legacy DB open failed'));
+            req.onblocked = () => reject(new Error('Legacy DB open blocked'));
+          }),
+          IDB_TIMEOUT_MS,
+          'Legacy IndexedDB open',
+        );
         try {
           const legacyProjects = legacyDb.objectStoreNames.contains(STORE_PROJECTS)
             ? await idbGetAllProjects(legacyDb)
@@ -219,36 +322,48 @@ async function detectBackend(): Promise<BackendKind> {
     if (migrationPromise) await migrationPromise;
     return resolvedBackend;
   }
-  try {
-    const db = await openIdb();
-    // Smoke-test read transaction
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_META, 'readonly');
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-      tx.objectStore(STORE_META).get('__probe');
-    });
-    resolvedBackend = 'indexeddb';
-    migrationPromise = migrateLegacyStorage('indexeddb').catch(() => {});
-    await migrationPromise;
-    return resolvedBackend;
-  } catch {
-    // Fallback to localStorage (useful under restrictive file:// policies)
-  }
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(LS_PROBE_KEY, '1');
-      localStorage.removeItem(LS_PROBE_KEY);
-      resolvedBackend = 'localstorage';
-      migrationPromise = migrateLegacyStorage('localstorage').catch(() => {});
+  if (detectPromise) return detectPromise;
+
+  detectPromise = (async () => {
+    try {
+      const db = await openIdb();
+      // Smoke-test read transaction
+      await withTimeout(
+        new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE_META, 'readonly');
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+          tx.objectStore(STORE_META).get('__probe');
+        }),
+        IDB_TIMEOUT_MS,
+        'IndexedDB probe',
+      );
+      resolvedBackend = 'indexeddb';
+      migrationPromise = migrateLegacyStorage('indexeddb').catch(() => {});
       await migrationPromise;
       return resolvedBackend;
+    } catch {
+      // Fallback to localStorage (useful under restrictive file:// policies or blocked IDB upgrades)
     }
-  } catch {
-    // Fallback to in-memory
-  }
-  resolvedBackend = 'memory';
-  return resolvedBackend;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(LS_PROBE_KEY, '1');
+        localStorage.removeItem(LS_PROBE_KEY);
+        resolvedBackend = 'localstorage';
+        migrationPromise = migrateLegacyStorage('localstorage').catch(() => {});
+        await migrationPromise;
+        return resolvedBackend;
+      }
+    } catch {
+      // Fallback to in-memory
+    }
+    resolvedBackend = 'memory';
+    return resolvedBackend;
+  })().finally(() => {
+    detectPromise = null;
+  });
+
+  return detectPromise;
 }
 
 export async function getStorageBackendName(): Promise<BackendKind> {
@@ -284,7 +399,16 @@ async function loadRawProjects(backend: BackendKind): Promise<unknown[]> {
  */
 export async function loadAllProjectsWithMigrationInfo(): Promise<LoadedProjectsResult> {
   const backend = await detectBackend();
-  const rawList = await loadRawProjects(backend);
+  let rawList: unknown[] = [];
+  try {
+    rawList = await loadRawProjects(backend);
+  } catch (err) {
+    storageWarning =
+      err instanceof Error
+        ? `Failed to read saved projects (${err.message}).`
+        : 'Failed to read saved projects from browser storage.';
+    return { projects: [], migratedCount: 0 };
+  }
   const migratedProjects: SlothSpecsProject[] = [];
   const toPersist: SlothSpecsProject[] = [];
 
@@ -450,12 +574,16 @@ export async function getFolderHandle(projectId: string): Promise<StoredFolderRe
     try {
       const db = await openIdb();
       if (db.objectStoreNames.contains(STORE_FOLDER_HANDLES)) {
-        return await new Promise<StoredFolderRecord | null>((resolve, reject) => {
-          const tx = db.transaction(STORE_FOLDER_HANDLES, 'readonly');
-          const req = tx.objectStore(STORE_FOLDER_HANDLES).get(projectId);
-          req.onsuccess = () => resolve((req.result as StoredFolderRecord | undefined) ?? null);
-          req.onerror = () => reject(req.error);
-        });
+        return await withTimeout(
+          new Promise<StoredFolderRecord | null>((resolve, reject) => {
+            const tx = db.transaction(STORE_FOLDER_HANDLES, 'readonly');
+            const req = tx.objectStore(STORE_FOLDER_HANDLES).get(projectId);
+            req.onsuccess = () => resolve((req.result as StoredFolderRecord | undefined) ?? null);
+            req.onerror = () => reject(req.error);
+          }),
+          IDB_TIMEOUT_MS,
+          'IndexedDB getFolderHandle',
+        );
       }
     } catch {
       // Fall back to memory map

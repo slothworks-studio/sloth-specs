@@ -666,6 +666,89 @@ async function main() {
         console.log(`  OK: Export Studio downloaded ${download.suggestedFilename()} (${stat.size} bytes)`);
 
         assert.equal(errors.length, 0, `PWA console/page errors: ${errors.join(' | ')}`);
+
+        // Verify IndexedDB v1 -> v2 upgrade (existing sloth-specs-db with v2 project upgrades cleanly past loading screen)
+        const upgradeContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+        const upPage = await upgradeContext.newPage();
+        upPage.setDefaultTimeout(10000);
+        const upErrors = [];
+
+        await upPage.goto('http://127.0.0.1:8121/manifest.webmanifest', { waitUntil: 'load' });
+        await upPage.evaluate(async () => {
+          await new Promise((resolve, reject) => {
+            const req = indexedDB.open('sloth-specs-db', 1);
+            req.onupgradeneeded = () => {
+              const db = req.result;
+              db.createObjectStore('projects', { keyPath: 'id' });
+              db.createObjectStore('meta', { keyPath: 'key' });
+            };
+            req.onsuccess = () => {
+              const db = req.result;
+              const tx = db.transaction(['projects', 'meta'], 'readwrite');
+              tx.objectStore('projects').put({
+                id: 'legacy-v1-idb',
+                schemaVersion: 2,
+                name: 'Upgraded Calc',
+                slug: 'upgraded-calc',
+                updatedAt: '2026-12-01T00:00:00.000Z',
+                counters: { SCH: 0 },
+                overview: {
+                  summary: 'Pre-upgrade v2 project',
+                  stackItems: [],
+                  nonNegotiables: [],
+                  crossCuttingItems: [],
+                  decisions: [],
+                },
+                schemas: [],
+                resources: [],
+                roles: [],
+                features: [],
+                shells: [],
+                components: [],
+                modules: [],
+              });
+              tx.objectStore('meta').put({ key: 'activeProjectId', value: 'legacy-v1-idb' });
+              tx.oncomplete = () => {
+                db.close();
+                resolve();
+              };
+              tx.onerror = () => reject(tx.error);
+            };
+            req.onerror = () => reject(req.error);
+          });
+        });
+
+        upPage.on('console', (msg) => {
+          if (msg.type() === 'error') upErrors.push(msg.text());
+        });
+        upPage.on('pageerror', (err) => upErrors.push(err.message));
+
+        await upPage.goto('http://127.0.0.1:8121/', { waitUntil: 'networkidle' });
+        assert.equal(await upPage.getByLabel('Project name').inputValue(), 'Upgraded Calc');
+        const idbInfo = await upPage.evaluate(async () => {
+          return new Promise((resolve, reject) => {
+            const req = indexedDB.open('sloth-specs-db');
+            req.onsuccess = () => {
+              const db = req.result;
+              const stores = Array.from(db.objectStoreNames);
+              const tx = db.transaction('projects', 'readonly');
+              const getReq = tx.objectStore('projects').get('legacy-v1-idb');
+              getReq.onsuccess = () => {
+                const proj = getReq.result;
+                db.close();
+                resolve({ version: db.version, stores, schemaVersion: proj?.schemaVersion });
+              };
+              getReq.onerror = () => reject(getReq.error);
+            };
+            req.onerror = () => reject(req.error);
+          });
+        });
+        assert.equal(idbInfo.version, 2, `Expected IndexedDB v2, got ${idbInfo.version}`);
+        assert.ok(idbInfo.stores.includes('folderHandles'), `Expected folderHandles store, got: ${idbInfo.stores.join(', ')}`);
+        assert.equal(idbInfo.schemaVersion, 3, `Expected project upgraded to schemaVersion 3, got ${idbInfo.schemaVersion}`);
+        assert.equal(upErrors.length, 0, `IDB upgrade errors: ${upErrors.join(' | ')}`);
+        console.log('  OK: IndexedDB v1 -> v2 upgrade & v2 -> v3 project auto-migration verified');
+        await upgradeContext.close();
       } finally {
         server.close();
       }

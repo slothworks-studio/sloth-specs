@@ -19,6 +19,7 @@ import {
   getFolderHandle,
   getMeta,
   getStorageBackendName,
+  getStorageWarning,
   loadAllProjectsWithMigrationInfo,
   saveFolderHandle,
   saveProject,
@@ -400,7 +401,7 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
       if (projectRef) {
         const refLower = projectRef.toLowerCase();
         targetProject = list.find(
-          (p) => p.slug.toLowerCase() === refLower || p.id.toLowerCase() === refLower,
+          (p) => (p.slug ?? '').toLowerCase() === refLower || (p.id ?? '').toLowerCase() === refLower,
         );
         if (!targetProject) {
           pushToast(`Deep link project "${projectRef}" was not found locally.`, 'warning');
@@ -552,63 +553,87 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const backend = await getStorageBackendName();
-      const storedTheme = await getMeta(META_THEME);
-      const nextTheme: ThemeMode = storedTheme === 'light' ? 'light' : 'dark';
-      applyThemeClass(nextTheme);
+      try {
+        const backend = await getStorageBackendName();
+        const storedTheme = await getMeta(META_THEME);
+        const nextTheme: ThemeMode = storedTheme === 'light' ? 'light' : 'dark';
+        applyThemeClass(nextTheme);
 
-      const { projects: loaded, migratedCount } = await loadAllProjectsWithMigrationInfo();
-      const storedActiveId = await getMeta(META_ACTIVE_PROJECT);
-      if (cancelled) return;
-      setStorageBackend(backend);
-      setTheme(nextTheme);
+        const { projects: loaded, migratedCount } = await loadAllProjectsWithMigrationInfo();
+        const storedActiveId = await getMeta(META_ACTIVE_PROJECT);
+        if (cancelled) return;
+        setStorageBackend(backend);
+        setTheme(nextTheme);
 
-      const hashTarget =
-        typeof window !== 'undefined' ? parseDeepLinkHash(window.location.hash) : { projectRef: null, entityId: null };
-
-      if (loaded.length > 0) {
-        setProjects(loaded);
-        let target = loaded.find((p) => p.id === storedActiveId) ?? loaded[0];
-        if (hashTarget.projectRef) {
-          const refLower = hashTarget.projectRef.toLowerCase();
-          const matched = loaded.find(
-            (p) => p.slug.toLowerCase() === refLower || p.id.toLowerCase() === refLower,
-          );
-          if (matched) target = matched;
+        const storageWarn = getStorageWarning();
+        if (storageWarn) {
+          pushToast(storageWarn, 'warning');
         }
-        setActiveId(target.id);
-        setSelectedIds(pickInitialSelection(target));
 
-        if (hashTarget.projectRef || hashTarget.entityId) {
-          applyDeepLink(hashTarget.projectRef, hashTarget.entityId, loaded);
-          if (typeof BroadcastChannel !== 'undefined') {
+        const hashTarget =
+          typeof window !== 'undefined' ? parseDeepLinkHash(window.location.hash) : { projectRef: null, entityId: null };
+
+        if (loaded.length > 0) {
+          setProjects(loaded);
+          let target = loaded.find((p) => p.id === storedActiveId) ?? loaded[0];
+          if (hashTarget.projectRef) {
+            const refLower = hashTarget.projectRef.toLowerCase();
+            const matched = loaded.find(
+              (p) => (p.slug ?? '').toLowerCase() === refLower || (p.id ?? '').toLowerCase() === refLower,
+            );
+            if (matched) target = matched;
+          }
+          setActiveId(target.id);
+          setSelectedIds(pickInitialSelection(target));
+
+          if (hashTarget.projectRef || hashTarget.entityId) {
             try {
-              const ch = channelRef.current ?? new BroadcastChannel(DEEP_LINK_CHANNEL);
-              ch.postMessage({
-                type: 'navigate',
-                projectRef: hashTarget.projectRef,
-                entityId: hashTarget.entityId,
-              });
-              if (ch !== channelRef.current) ch.close();
-            } catch {
-              // BroadcastChannel optional
+              applyDeepLink(hashTarget.projectRef, hashTarget.entityId, loaded);
+            } catch (deepErr) {
+              console.error('[sloth-specs] deep link failed:', deepErr);
+            }
+            if (typeof BroadcastChannel !== 'undefined') {
+              try {
+                const ch = channelRef.current ?? new BroadcastChannel(DEEP_LINK_CHANNEL);
+                ch.postMessage({
+                  type: 'navigate',
+                  projectRef: hashTarget.projectRef,
+                  entityId: hashTarget.entityId,
+                });
+                if (ch !== channelRef.current) ch.close();
+              } catch {
+                // BroadcastChannel optional
+              }
             }
           }
-        }
 
-        if (migratedCount > 0) {
+          if (migratedCount > 0) {
+            pushToast(
+              `Upgraded ${migratedCount} project${migratedCount === 1 ? '' : 's'} to schema v${CURRENT_SCHEMA_VERSION}`,
+              'info',
+            );
+          }
+        } else {
+          setProjects([]);
+          setActiveId(null);
+          setSelectedIds(EMPTY_SELECTION);
+        }
+      } catch (err) {
+        console.error('[sloth-specs] startup failed:', err);
+        if (!cancelled) {
           pushToast(
-            `Upgraded ${migratedCount} project${migratedCount === 1 ? '' : 's'} to schema v${CURRENT_SCHEMA_VERSION}`,
-            'info',
+            err instanceof Error
+              ? `Startup recovery: ${err.message}`
+              : 'Startup recovery activated — local storage could not be read.',
+            'warning',
           );
         }
-      } else {
-        setProjects([]);
-        setActiveId(null);
-        setSelectedIds(EMPTY_SELECTION);
+      } finally {
+        if (!cancelled) {
+          initialDeepLinkDoneRef.current = true;
+          setReady(true);
+        }
       }
-      initialDeepLinkDoneRef.current = true;
-      setReady(true);
     })();
     return () => {
       cancelled = true;
@@ -688,27 +713,34 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
     let cancelled = false;
     (async () => {
-      const record = await getFolderHandle(activeId);
-      if (cancelled) return;
-      if (!record?.handle) {
-        folderHandleRef.current = null;
-        setFolderStatus('unlinked');
-        setFolderName(null);
-        setLastFolderSyncAt(null);
-        return;
-      }
-      const handle = record.handle as DirHandleLike;
-      folderHandleRef.current = handle;
-      setFolderName(record.folderName || handle.name || 'Linked folder');
-      folderMetaRef.current = { lastWrittenJson: '', lastModified: 0 };
+      try {
+        const record = await getFolderHandle(activeId);
+        if (cancelled) return;
+        if (!record?.handle) {
+          folderHandleRef.current = null;
+          setFolderStatus('unlinked');
+          setFolderName(null);
+          setLastFolderSyncAt(null);
+          return;
+        }
+        const handle = record.handle as DirHandleLike;
+        folderHandleRef.current = handle;
+        setFolderName(record.folderName || handle.name || 'Linked folder');
+        folderMetaRef.current = { lastWrittenJson: '', lastModified: 0 };
 
-      const perm = await queryFolderPermission(handle);
-      if (cancelled) return;
-      if (perm === 'granted') {
-        setFolderStatus('linked');
-        await checkLinkedFolderForUpdates(handle, activeId, false);
-      } else {
-        setFolderStatus('needs-permission');
+        const perm = await queryFolderPermission(handle);
+        if (cancelled) return;
+        if (perm === 'granted') {
+          setFolderStatus('linked');
+          await checkLinkedFolderForUpdates(handle, activeId, false);
+        } else {
+          setFolderStatus('needs-permission');
+        }
+      } catch (err) {
+        if (cancelled) return;
+        folderHandleRef.current = null;
+        setFolderStatus('error');
+        setFolderError(err instanceof Error ? err.message : 'Unable to restore linked folder.');
       }
     })();
 

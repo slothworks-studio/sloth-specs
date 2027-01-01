@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { ProjectStoreProvider, useProjectStore } from './store/ProjectStoreContext';
 import { AppShell } from './components/layout/AppShell';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { OverviewView } from './views/OverviewView';
 import { TerminologyView } from './views/TerminologyView';
 import { PagesView } from './views/PagesView';
@@ -19,11 +20,36 @@ import { EmptyProjectsView } from './views/EmptyProjectsView';
 
 const ActiveScreen: React.FC = () => {
   const { ready, activeProject, activeNav } = useProjectStore();
+  const [slowLoad, setSlowLoad] = useState(false);
+
+  useEffect(() => {
+    if (ready) {
+      setSlowLoad(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowLoad(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [ready]);
 
   if (!ready) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center qs-muted text-sm font-mono">
-        Loading Sloth Specs...
+      <div className="h-screen w-screen flex flex-col items-center justify-center gap-4 p-6 qs-muted text-sm font-mono text-center">
+        <div>Loading Sloth Specs...</div>
+        {slowLoad && (
+          <div className="max-w-sm rounded-xl border qs-border qs-panel p-4 space-y-3 font-sans text-xs">
+            <p className="qs-muted leading-relaxed">
+              Taking longer than expected? If another Sloth Specs tab or window is open, close it
+              and reload.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="qs-btn qs-btn-primary !text-xs"
+            >
+              Reload Page
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -55,9 +81,11 @@ const ActiveScreen: React.FC = () => {
 };
 
 export const App: React.FC = () => (
-  <ProjectStoreProvider>
-    <ActiveScreen />
-  </ProjectStoreProvider>
+  <ErrorBoundary>
+    <ProjectStoreProvider>
+      <ActiveScreen />
+    </ProjectStoreProvider>
+  </ErrorBoundary>
 );
 
 export default App;

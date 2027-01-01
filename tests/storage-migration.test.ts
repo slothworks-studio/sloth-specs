@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBlankProject } from '../src/model/sampleProject';
+import { migrateProject } from '../src/model/migrations';
+import { buildTraceabilityIndex } from '../src/engine/traceability';
 import {
   __resetStorageForTesting,
   deleteProjectById,
   getMeta,
   getStorageBackendName,
+  getStorageWarning,
   loadAllProjects,
   loadAllProjectsWithMigrationInfo,
   saveProject,
@@ -155,5 +158,69 @@ describe('Storage backend & legacy quick-specs migration', () => {
     const secondOpen = await loadAllProjectsWithMigrationInfo();
     expect(secondOpen.migratedCount).toBe(0);
     expect(secondOpen.projects[0].schemaVersion).toBe(3);
+  });
+
+  it('recovers cleanly when IndexedDB open is blocked and falls back to localStorage with a warning', async () => {
+    __resetStorageForTesting();
+    const blockedIdb = {
+      open: () => {
+        const req: {
+          onupgradeneeded: (() => void) | null;
+          onsuccess: (() => void) | null;
+          onerror: (() => void) | null;
+          onblocked: (() => void) | null;
+        } = {
+          onupgradeneeded: null,
+          onsuccess: null,
+          onerror: null,
+          onblocked: null,
+        };
+        setTimeout(() => {
+          req.onblocked?.();
+        }, 10);
+        return req;
+      },
+    };
+    vi.stubGlobal('indexedDB', blockedIdb);
+    fakeLs.setItem('sloth-specs:projects:v1', JSON.stringify([createBlankProject('Fallback Spec')]));
+
+    const backend = await getStorageBackendName();
+    expect(backend).toBe('localstorage');
+    expect(getStorageWarning()).toContain('blocked');
+
+    const loaded = await loadAllProjects();
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].name).toBe('Fallback Spec');
+  });
+
+  it('deeply normalizes agent-edited JSON missing nested arrays so traceability never crashes', () => {
+    const partialAgentProject = {
+      schemaVersion: 3,
+      name: 'Agent Draft',
+      counters: {},
+      overview: {
+        summary: 'Drafted by agent',
+      },
+      schemas: [{ id: 'SCH-01', title: 'Calc' }],
+      resources: [{ id: 'RES-01', title: 'Engine', kind: 'Local Service', functions: [{ id: 'FN-01', name: 'run' }] }],
+      roles: [{ id: 'ROLE-01', title: 'User' }],
+      features: [{ id: 'FEAT-01', title: 'Add', priority: 'bogus', requirements: [{ id: 'REQ-01.1' }] }],
+      shells: [{ id: 'SHL-01', title: 'Main', density: 'md', areas: [{ id: 'AREA-01', name: 'Body', x: 0, y: 0, w: 4, h: 4 }], navRules: [{ id: 'NAV-01', trigger: 'Launch' }] }],
+      components: [{ id: 'CMP-01', title: 'Pad', kind: 'Widget/Panel', density: 'md', blocks: [{ id: 'BLK-01', controlType: 'button', label: '=', x: 0, y: 0, w: 2, h: 2 }] }],
+      modules: [{ id: 'MOD-01', title: 'core' }],
+    };
+
+    const res = migrateProject(partialAgentProject);
+    expect(res.migrated).toBe(true);
+    expect(res.project.slug).toBe('agent-draft');
+    expect(res.project.features[0].priority).toBe('must');
+    expect(res.project.counters.REQ ?? 0).toBe(0);
+    expect(res.project.counters['REQ:01']).toBe(1);
+
+    // Must never throw inside traceability index builder
+    const index = buildTraceabilityIndex(res.project);
+    expect(index.entityMap.has('SCH-01')).toBe(true);
+    expect(index.entityMap.has('REQ-01.1')).toBe(true);
+    expect(index.entityMap.has('MOD-01')).toBe(true);
   });
 });

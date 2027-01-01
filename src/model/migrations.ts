@@ -12,7 +12,7 @@ import {
   type StackEntry,
   type TerminologyEntry,
 } from './types';
-import { makeTermId, nextId } from './ids';
+import { makeProjectId, makeTermId, nextId, slugify } from './ids';
 
 const LEGACY_STACK_MAP: Array<
   [keyof NonNullable<SlothSpecsProject['overview']['stack']>, StackCategory]
@@ -450,42 +450,252 @@ export function migrateProject(input: unknown): MigrationResult {
   );
   nextCounters = counterSync.counters;
 
-  const features = Array.isArray(working.features)
-    ? (working.features as SlothSpecsProject['features']).map((f) => ({
-        ...f,
-        requirements: (Array.isArray(f.requirements) ? f.requirements : []).map((r) => ({
-          ...r,
-          tags: Array.isArray(r.tags) ? r.tags : [],
-        })),
-      }))
-    : [];
+  const asStr = (val: unknown, fallback = ''): string => (typeof val === 'string' ? val : fallback);
+  const asStrArr = (val: unknown): string[] =>
+    Array.isArray(val) ? val.filter((v): v is string => typeof v === 'string') : [];
+  const asObjArr = (val: unknown): Array<Record<string, unknown>> =>
+    Array.isArray(val)
+      ? val.filter((v): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v)))
+      : [];
 
-  const shells = Array.isArray(working.shells)
-    ? (working.shells as SlothSpecsProject['shells']).map((s) => ({
-        ...s,
-        assetIds: Array.isArray(s.assetIds) ? s.assetIds : [],
-      }))
-    : [];
+  let structChanged = false;
+  const projectName = typeof working.name === 'string' && working.name.trim() ? working.name : 'Untitled Spec';
+  const projectId = typeof working.id === 'string' && working.id.trim() ? working.id : makeProjectId();
+  const projectSlug = typeof working.slug === 'string' && working.slug.trim() ? working.slug : slugify(projectName);
+  const projectUpdatedAt =
+    typeof working.updatedAt === 'string' && working.updatedAt.trim()
+      ? working.updatedAt
+      : new Date().toISOString();
+  if (
+    projectName !== working.name ||
+    projectId !== working.id ||
+    projectSlug !== working.slug ||
+    projectUpdatedAt !== working.updatedAt
+  ) {
+    structChanged = true;
+  }
 
-  const components = Array.isArray(working.components)
-    ? (working.components as SlothSpecsProject['components']).map((c) => ({
-        ...c,
-        assetIds: Array.isArray(c.assetIds) ? c.assetIds : [],
-      }))
-    : [];
+  const schemas: SlothSpecsProject['schemas'] = asObjArr(working.schemas).map((s) => {
+    if (!Array.isArray(s.props) || typeof s.description !== 'string') structChanged = true;
+    return {
+      ...(s as unknown as SlothSpecsProject['schemas'][number]),
+      id: asStr(s.id),
+      title: asStr(s.title),
+      description: asStr(s.description),
+      props: asObjArr(s.props) as unknown as SlothSpecsProject['schemas'][number]['props'],
+    };
+  });
+  if (!Array.isArray(working.schemas)) structChanged = true;
+
+  const resources: SlothSpecsProject['resources'] = asObjArr(working.resources).map((r) => {
+    if (!Array.isArray(r.functions) || typeof r.description !== 'string') structChanged = true;
+    const fns = asObjArr(r.functions).map((fn) => {
+      if (!Array.isArray(fn.inputs) || typeof fn.description !== 'string') structChanged = true;
+      return {
+        ...(fn as unknown as SlothSpecsProject['resources'][number]['functions'][number]),
+        id: asStr(fn.id),
+        name: asStr(fn.name),
+        description: asStr(fn.description),
+        inputs: asObjArr(fn.inputs) as unknown as SlothSpecsProject['resources'][number]['functions'][number]['inputs'],
+      };
+    });
+    return {
+      ...(r as unknown as SlothSpecsProject['resources'][number]),
+      id: asStr(r.id),
+      title: asStr(r.title),
+      description: asStr(r.description),
+      functions: fns,
+    };
+  });
+  if (!Array.isArray(working.resources)) structChanged = true;
+
+  const roles: SlothSpecsProject['roles'] = asObjArr(working.roles).map((r) => {
+    if (
+      typeof r.title !== 'string' ||
+      typeof r.relationship !== 'string' ||
+      typeof r.goals !== 'string' ||
+      typeof r.permissions !== 'string'
+    ) {
+      structChanged = true;
+    }
+    return {
+      ...(r as unknown as SlothSpecsProject['roles'][number]),
+      id: asStr(r.id),
+      title: asStr(r.title),
+      relationship: asStr(r.relationship),
+      goals: asStr(r.goals),
+      permissions: asStr(r.permissions),
+    };
+  });
+  if (!Array.isArray(working.roles)) structChanged = true;
+
+  const VALID_PRIORITIES = new Set(['must', 'should', 'nice']);
+  const features: SlothSpecsProject['features'] = asObjArr(working.features).map((f) => {
+    if (
+      !Array.isArray(f.roleIds) ||
+      !Array.isArray(f.schemaIds) ||
+      !Array.isArray(f.resourceRefs) ||
+      !Array.isArray(f.requirements) ||
+      !VALID_PRIORITIES.has(f.priority as string)
+    ) {
+      structChanged = true;
+    }
+    const rawReqs = asObjArr(f.requirements).map((r) => {
+      if (
+        typeof r.text !== 'string' ||
+        !Array.isArray(r.tags) ||
+        !Array.isArray(r.schemaIds) ||
+        !Array.isArray(r.resourceRefs) ||
+        !Array.isArray(r.roleIds) ||
+        !Array.isArray(r.componentIds)
+      ) {
+        structChanged = true;
+      }
+      return {
+        ...(r as unknown as SlothSpecsProject['features'][number]['requirements'][number]),
+        id: asStr(r.id),
+        text: asStr(r.text),
+        tags: asStrArr(r.tags),
+        schemaIds: asStrArr(r.schemaIds),
+        resourceRefs: asStrArr(r.resourceRefs),
+        roleIds: asStrArr(r.roleIds),
+        componentIds: asStrArr(r.componentIds),
+      };
+    });
+    return {
+      ...(f as unknown as SlothSpecsProject['features'][number]),
+      id: asStr(f.id),
+      title: asStr(f.title),
+      description: asStr(f.description),
+      priority: VALID_PRIORITIES.has(f.priority as string)
+        ? (f.priority as SlothSpecsProject['features'][number]['priority'])
+        : 'must',
+      roleIds: asStrArr(f.roleIds),
+      schemaIds: asStrArr(f.schemaIds),
+      resourceRefs: asStrArr(f.resourceRefs),
+      requirements: rawReqs,
+    };
+  });
+  if (!Array.isArray(working.features)) structChanged = true;
+
+  const shells: SlothSpecsProject['shells'] = asObjArr(working.shells).map((s) => {
+    if (
+      !Array.isArray(s.areas) ||
+      !Array.isArray(s.navRules) ||
+      !Array.isArray(s.roleIds) ||
+      !Array.isArray(s.featureIds)
+    ) {
+      structChanged = true;
+    }
+    const areas = asObjArr(s.areas).map((a) => {
+      if (!Array.isArray(a.featureIds) || !Array.isArray(a.schemaIds)) structChanged = true;
+      return {
+        ...(a as unknown as SlothSpecsProject['shells'][number]['areas'][number]),
+        id: asStr(a.id),
+        name: asStr(a.name),
+        featureIds: asStrArr(a.featureIds),
+        schemaIds: asStrArr(a.schemaIds),
+      };
+    });
+    const navRules = asObjArr(s.navRules).map((n) => {
+      if (!Array.isArray(n.roleIds)) structChanged = true;
+      return {
+        ...(n as unknown as SlothSpecsProject['shells'][number]['navRules'][number]),
+        id: asStr(n.id),
+        trigger: asStr(n.trigger),
+        roleIds: asStrArr(n.roleIds),
+      };
+    });
+    return {
+      ...(s as unknown as SlothSpecsProject['shells'][number]),
+      id: asStr(s.id),
+      title: asStr(s.title),
+      description: asStr(s.description),
+      areas,
+      navRules,
+      roleIds: asStrArr(s.roleIds),
+      featureIds: asStrArr(s.featureIds),
+      assetIds: asStrArr(s.assetIds),
+    };
+  });
+  if (!Array.isArray(working.shells)) structChanged = true;
+
+  const components: SlothSpecsProject['components'] = asObjArr(working.components).map((c) => {
+    if (!Array.isArray(c.blocks) || !Array.isArray(c.featureIds) || !Array.isArray(c.schemaIds)) {
+      structChanged = true;
+    }
+    const blocks = asObjArr(c.blocks).map((b) => {
+      if (!Array.isArray(b.featureIds) || !Array.isArray(b.reqIds)) structChanged = true;
+      return {
+        ...(b as unknown as SlothSpecsProject['components'][number]['blocks'][number]),
+        id: asStr(b.id),
+        label: asStr(b.label),
+        featureIds: asStrArr(b.featureIds),
+        reqIds: asStrArr(b.reqIds),
+      };
+    });
+    return {
+      ...(c as unknown as SlothSpecsProject['components'][number]),
+      id: asStr(c.id),
+      title: asStr(c.title),
+      description: asStr(c.description),
+      blocks,
+      featureIds: asStrArr(c.featureIds),
+      schemaIds: asStrArr(c.schemaIds),
+      assetIds: asStrArr(c.assetIds),
+    };
+  });
+  if (!Array.isArray(working.components)) structChanged = true;
+
+  const modules: SlothSpecsProject['modules'] = asObjArr(working.modules).map((m) => {
+    if (
+      !Array.isArray(m.featureIds) ||
+      !Array.isArray(m.shellIds) ||
+      !Array.isArray(m.componentIds) ||
+      !Array.isArray(m.resourceIds) ||
+      !Array.isArray(m.schemaIds) ||
+      !Array.isArray(m.roleIds) ||
+      !Array.isArray(m.dependsOn)
+    ) {
+      structChanged = true;
+    }
+    return {
+      ...(m as unknown as SlothSpecsProject['modules'][number]),
+      id: asStr(m.id),
+      title: asStr(m.title),
+      platform: asStr(m.platform),
+      description: asStr(m.description),
+      featureIds: asStrArr(m.featureIds),
+      shellIds: asStrArr(m.shellIds),
+      componentIds: asStrArr(m.componentIds),
+      resourceIds: asStrArr(m.resourceIds),
+      schemaIds: asStrArr(m.schemaIds),
+      roleIds: asStrArr(m.roleIds),
+      dependsOn: asObjArr(m.dependsOn) as unknown as SlothSpecsProject['modules'][number]['dependsOn'],
+    };
+  });
+  if (!Array.isArray(working.modules)) structChanged = true;
 
   const project: SlothSpecsProject = {
     ...(working as unknown as SlothSpecsProject),
     schemaVersion: CURRENT_SCHEMA_VERSION,
+    id: projectId,
+    name: projectName,
+    slug: projectSlug,
+    updatedAt: projectUpdatedAt,
     ...(specAppUrl ? { specAppUrl } : {}),
     counters: nextCounters,
     overview: normalizedOverview,
     terminology,
     pages,
     scripts,
+    schemas,
+    resources,
+    roles,
     features,
     shells,
     components,
+    modules,
     designSystem,
   };
   if (!specAppUrl) {
@@ -498,7 +708,8 @@ export function migrateProject(input: unknown): MigrationResult {
     crossNorm.changed ||
     pagesChanged ||
     scriptsChanged ||
-    counterSync.changed;
+    counterSync.changed ||
+    structChanged;
 
   return {
     project,
