@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Tag, Trash2, X } from 'lucide-react';
+import { Check, Plus, Tag, Trash2, X } from 'lucide-react';
 import { useProjectStore } from '../store/ProjectStoreContext';
 import type { FeatureDef, RequirementStatus } from '../model/types';
 import { nextId, nextReqId } from '../model/ids';
@@ -344,6 +344,29 @@ export const FeaturesView: React.FC = () => {
     }));
   };
 
+  const verifyAndClearReviewTag = (reqId: string) => {
+    if (!selected) return;
+    updateProject((prev) => ({
+      ...prev,
+      features: prev.features.map((f) =>
+        f.id === selected.id
+          ? {
+              ...f,
+              requirements: f.requirements.map((r) =>
+                r.id === reqId
+                  ? {
+                      ...r,
+                      status: 'done',
+                      tags: (r.tags ?? []).filter((t) => t !== 'needs-review'),
+                    }
+                  : r,
+              ),
+            }
+          : f,
+      ),
+    }));
+  };
+
   const renderRequirementRow = (req: FeatureDef['requirements'][number]) => {
     if (!selected) return null;
     const fullIdx = selected.requirements.findIndex((r) => r.id === req.id);
@@ -425,6 +448,21 @@ export const FeaturesView: React.FC = () => {
                 <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300">
                   Needs UI or Resource
                 </span>
+              )}
+              {tags.includes('needs-review') && (
+                <button
+                  type="button"
+                  data-req-verify={req.id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    verifyAndClearReviewTag(req.id);
+                  }}
+                  title="Mark requirement Done and remove needs-review tag"
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border border-emerald-500/50 bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 hover:brightness-110 cursor-pointer shrink-0"
+                >
+                  <Check className="w-2.5 h-2.5" />
+                  Verify
+                </button>
               )}
             </div>
 
@@ -511,8 +549,20 @@ export const FeaturesView: React.FC = () => {
                   </div>
                   <div className="flex items-center justify-between gap-2 mt-1 text-[10px] qs-muted">
                     <span className="font-mono">{feat.id}</span>
-                    <span>
-                      {feat.requirements.length} req{feat.requirements.length === 1 ? '' : 's'}
+                    <span className="flex items-center gap-1.5">
+                      {(() => {
+                        const reviewCount = feat.requirements.filter((r) =>
+                          (r.tags ?? []).includes('needs-review'),
+                        ).length;
+                        return reviewCount > 0 ? (
+                          <span className="px-1.5 py-0 rounded bg-amber-500/15 border border-amber-500/35 text-amber-700 dark:text-amber-300 font-medium">
+                            {reviewCount} to review
+                          </span>
+                        ) : null;
+                      })()}
+                      <span>
+                        {feat.requirements.length} req{feat.requirements.length === 1 ? '' : 's'}
+                      </span>
                     </span>
                   </div>
                 </div>
@@ -852,9 +902,21 @@ export const FeaturesView: React.FC = () => {
           </div>
 
           <div className="space-y-1.5 min-w-0">
-            <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted block">
-              Status
-            </span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted block">
+                Status
+              </span>
+              {(selectedReq.tags ?? []).includes('needs-review') && (
+                <button
+                  type="button"
+                  onClick={() => verifyAndClearReviewTag(selectedReq.id)}
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border border-emerald-500/50 bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 hover:brightness-110 cursor-pointer"
+                >
+                  <Check className="w-2.5 h-2.5" />
+                  Verify &amp; Clear
+                </button>
+              )}
+            </div>
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Requirement status">
               {REQ_STATUS_ORDER.map((s) => {
                 const active = (selectedReq.status ?? 'open') === s;

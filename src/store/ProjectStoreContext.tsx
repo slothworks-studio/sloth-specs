@@ -42,6 +42,7 @@ import {
   syncProjectToFolder,
   syncWorkQueueToFolder,
   type DirHandleLike,
+  type EjectStrategy,
 } from './folderSync';
 import { serializeCanonicalProjectJson } from '../engine/exporters';
 import { buildTraceabilityIndex } from '../engine/traceability';
@@ -145,7 +146,7 @@ interface ProjectStoreValue {
   reloadFolderNow: () => Promise<void>;
   resolveFolderConflict: (choice: 'disk' | 'local') => Promise<void>;
   unlinkProjectFolder: () => Promise<void>;
-  ejectProjectFolder: () => Promise<boolean>;
+  ejectProjectFolder: (strategy?: EjectStrategy) => Promise<boolean>;
   workItems: WorkItem[];
   workItemCounter: number;
   addWorkItem: (kind: WorkItemKind) => string;
@@ -489,11 +490,23 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setLastFolderSyncAt(nowTimeString());
         if (!quiet) {
           const total = res.writtenCount + res.removedCount;
+          if (res.protectedPaths.length > 0) {
+            pushToast(
+              `Protected ${res.protectedPaths.length} hand-written file(s) from overwrite — consider setting Docs Folder to "docs/sloth-specs".`,
+              'warning',
+            );
+          } else {
+            pushToast(
+              total > 0
+                ? `Synced ${handle.name} (${res.writtenCount} written, ${res.removedCount} pruned, ${res.skippedCount} unchanged)`
+                : `${handle.name} is already up to date`,
+              'success',
+            );
+          }
+        } else if (res.protectedPaths.length > 0) {
           pushToast(
-            total > 0
-              ? `Synced ${handle.name} (${res.writtenCount} written, ${res.removedCount} pruned, ${res.skippedCount} unchanged)`
-              : `${handle.name} is already up to date`,
-            'success',
+            `Skipped ${res.protectedPaths.length} hand-written file(s) in ${handle.name} — set Docs Folder to "docs/sloth-specs" to isolate generated docs.`,
+            'warning',
           );
         }
       } catch (err) {
@@ -1419,7 +1432,7 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
     pushToast('Unlinked repo folder (project remains saved in browser)', 'info');
   }, [activeId, pushToast]);
 
-  const ejectProjectFolder = useCallback(async (): Promise<boolean> => {
+  const ejectProjectFolder = useCallback(async (strategy: EjectStrategy = 'remove'): Promise<boolean> => {
     const handle = folderHandleRef.current;
     if (!handle || !activeProject || !activeId) return false;
     if (folderStatusRef.current === 'needs-permission') {
@@ -1430,7 +1443,7 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }
     }
     try {
-      const res = await ejectSlothSpecsFromFolder(handle, activeProject);
+      const res = await ejectSlothSpecsFromFolder(handle, activeProject, strategy);
       if (folderSyncTimerRef.current !== null) {
         window.clearTimeout(folderSyncTimerRef.current);
         folderSyncTimerRef.current = null;
@@ -1447,10 +1460,17 @@ export const ProjectStoreProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setFolderName(null);
       setFolderConflict(null);
       setFolderError(null);
-      pushToast(
-        `Ejected Sloth Specs from ${handle.name} (${res.removedJson ? 'removed docs/sloth-specs.json, ' : ''}updated AGENTS.md & ${res.writtenDocs} doc${res.writtenDocs === 1 ? '' : 's'})`,
-        'success',
-      );
+      if (res.strategy === 'remove') {
+        pushToast(
+          `Removed Sloth Specs from ${handle.name} (${res.removedGeneratedCount} generated file(s) deleted${res.removedAgentsMd ? ', AGENTS.md removed' : res.updatedAgentsMd ? ', AGENTS.md stripped cleanly' : ''})`,
+          'success',
+        );
+      } else {
+        pushToast(
+          `Detached ${handle.name} to standalone docs (${res.removedJson ? 'removed canonical JSON, ' : ''}updated AGENTS.md & ${res.writtenDocs} doc${res.writtenDocs === 1 ? '' : 's'})`,
+          'success',
+        );
+      }
       return true;
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Eject failed.', 'error');

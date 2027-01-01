@@ -31,7 +31,7 @@ Author data schemas, external resources, user roles, nested features & requireme
 - **Equal-Square Grid Wireframes & Click-Through Preview:** Unified `PointerEvents` (`touch-action: none`) for mouse, finger touch, and stylus across `sm` (`12×8`), `md` (`16×10`), and `lg` (`24×15`) densities, with component `slot` nesting, linked mockup assets, live swap/shell-switch/modal/resource-call preview, and an Active Trace drawer.
 - **Flat Design System & Reference Mockups:** Light/dark color palette with live WCAG contrast badges, custom CSS token table + `:root`/`.dark` CSS generator, bulleted design rules, and uploadable SVG/PNG/JPG/WebP/GIF assets with Lightbox preview.
 - **Traceability Health Audit:** 7 automated audit rules catching broken refs, orphan schemas, unbacked features/reqs, unmounted components, unpackaged entities, unused roles, and empty modules — with one-click jump-to-fix.
-- **Agent-Ready Export Studio, Folder Sync, CLI & Eject:** Interactive rendered Markdown wiki preview (clickable internal links, inline SVGs, Back/Forward navigation, `Preview`/`Raw` toggle), optional Chromium repo folder binding syncing `docs/sloth-specs.json` (with hosted Draft 2020-12 `$schema` and externalized `assetPath` references), managed `AGENTS.md` markers + edit checklist, gitignored `.sloth-specs/work-queue.json`, local `sloth-specs validate` / `sync` CLI (`dist-cli/sloth-specs.mjs`), one-time **Eject** to plain standalone docs, deterministic SVG wireframes/graphs, Wiki ZIP bundle, and Combined Single-File Markdown.
+- **Agent-Ready Export Studio, Folder Sync, Adopt Prompt, CLI & Dual-Mode Eject:** Interactive rendered Markdown wiki preview (clickable internal links, inline SVGs, Back/Forward navigation, `Preview`/`Raw` toggle), optional Chromium repo folder binding with configurable `docsDir` (`docs` or branded `docs/sloth-specs`), `<!-- sloth-specs:generated -->` overwrite protection, hosted Draft 2020-12 `$schema` (`v5.json` + backwards-compatible `v4.json`), staged **Adopt Existing Repo** 3-pass prompt (plus 1-click **Verify** shortcut for `needs-review` requirements), gitignored `.sloth-specs/work-queue.json`, local `sloth-specs validate` / `sync` CLI (`dist-cli/sloth-specs.mjs`), dual-mode **Eject** (**Remove completely** vs. **Detach to plain docs**), deterministic SVG wireframes/graphs, Wiki ZIP bundle, and Combined Single-File Markdown.
 
 ---
 
@@ -51,7 +51,7 @@ npm run dev              # Dev server on http://localhost:8120
 | `npm run typecheck` | Run strict TypeScript check (`tsc --noEmit`) |
 | `npm test` | Run Vitest unit test suite |
 | `npm run build:cli` | Build standalone Node 22 CLI (`dist-cli/sloth-specs.mjs`) |
-| `npm run generate:schema` | Emit `public/schema/v4.json` and `public/schema/work-queue-v1.json` |
+| `npm run generate:schema` | Emit `public/schema/v5.json` and `public/schema/work-queue-v1.json` (keeping `v4.json` hosted) |
 | `npm run build:singlefile` | Build standalone `dist-singlefile/sloth-specs.html` |
 | `npm run build:pwa` | Build installable PWA bundle in `dist/` |
 | `npm run build` / `build:deploy` | Build CLI + schemas + single-file + PWA + copy `dist/downloads/sloth-specs.html` |

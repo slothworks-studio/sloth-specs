@@ -12,7 +12,7 @@ import {
   type StackEntry,
   type TerminologyEntry,
 } from './types';
-import { makeProjectId, makeTermId, nextId, slugify } from './ids';
+import { makeProjectId, makeTermId, nextId, normalizeDocsDir, slugify } from './ids';
 
 const LEGACY_STACK_MAP: Array<
   [keyof NonNullable<SlothSpecsProject['overview']['stack']>, StackCategory]
@@ -320,6 +320,15 @@ const MIGRATION_STEPS: MigrationStep[] = [
       schemaVersion: 4,
     }),
   },
+  {
+    from: 4,
+    to: 5,
+    description: 'Add optional docsDir path for branded docs folder and overwrite protection',
+    run: (raw) => ({
+      ...raw,
+      schemaVersion: 5,
+    }),
+  },
 ];
 
 export interface MigrationResult {
@@ -468,6 +477,13 @@ export function migrateProject(input: unknown): MigrationResult {
 
   const specAppUrlRaw = typeof working.specAppUrl === 'string' ? working.specAppUrl.trim() : '';
   const specAppUrl = specAppUrlRaw || undefined;
+
+  const docsDirRaw = typeof working.docsDir === 'string' ? working.docsDir.trim() : '';
+  const docsDir = docsDirRaw ? normalizeDocsDir(docsDirRaw) : undefined;
+  let docsDirChanged = false;
+  if (docsDirRaw && docsDir !== working.docsDir) {
+    docsDirChanged = true;
+  }
 
   const counterSync = syncAllCounters(
     {
@@ -723,6 +739,7 @@ export function migrateProject(input: unknown): MigrationResult {
     slug: projectSlug,
     updatedAt: projectUpdatedAt,
     ...(specAppUrl ? { specAppUrl } : {}),
+    ...(docsDir ? { docsDir } : {}),
     counters: nextCounters,
     overview: normalizedOverview,
     terminology,
@@ -740,6 +757,9 @@ export function migrateProject(input: unknown): MigrationResult {
   if (!specAppUrl) {
     delete project.specAppUrl;
   }
+  if (!docsDir) {
+    delete project.docsDir;
+  }
   // Strip JSON Schema annotation cleanly without flagging a migration
   delete (project as unknown as Record<string, unknown>).$schema;
 
@@ -750,6 +770,7 @@ export function migrateProject(input: unknown): MigrationResult {
     pagesChanged ||
     scriptsChanged ||
     counterSync.changed ||
+    docsDirChanged ||
     structChanged;
 
   return {

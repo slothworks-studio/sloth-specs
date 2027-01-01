@@ -270,7 +270,7 @@ export interface CrossCuttingEntry {
 }
 
 export const MIN_SUPPORTED_SCHEMA_VERSION = 1 as const;
-export const CURRENT_SCHEMA_VERSION = 4 as const;
+export const CURRENT_SCHEMA_VERSION = 5 as const;
 export type SchemaVersion = typeof CURRENT_SCHEMA_VERSION;
 
 export interface ProjectOverview {
@@ -419,6 +419,8 @@ export interface SlothSpecsProject {
   slug: string;
   updatedAt: string;
   specAppUrl?: string;
+  /** Optional relative docs directory inside repo (e.g. 'docs' or 'docs/sloth-specs') */
+  docsDir?: string;
   counters: Record<string, number>; // monotonic counters per ID prefix so deleted IDs are never reused
   overview: ProjectOverview;
   terminology?: TerminologyEntry[];

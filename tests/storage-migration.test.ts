@@ -138,7 +138,7 @@ describe('Storage backend & legacy quick-specs migration', () => {
     const firstOpen = await loadAllProjectsWithMigrationInfo();
     expect(firstOpen.migratedCount).toBe(1);
     expect(firstOpen.projects).toHaveLength(1);
-    expect(firstOpen.projects[0].schemaVersion).toBe(4);
+    expect(firstOpen.projects[0].schemaVersion).toBe(5);
     expect(firstOpen.projects[0].pages).toEqual([]);
     expect(firstOpen.projects[0].scripts).toEqual([]);
     expect(firstOpen.projects[0].overview.crossCuttingItems).toHaveLength(3);
@@ -147,20 +147,20 @@ describe('Storage backend & legacy quick-specs migration', () => {
       details: 'JWT auth',
     });
 
-    // Confirm upgraded v4 project was persisted back to storage
+    // Confirm upgraded v5 project was persisted back to storage
     const storedRaw = JSON.parse(fakeLs.getItem('sloth-specs:projects:v1') ?? '[]') as Array<
       Record<string, unknown>
     >;
-    expect(storedRaw[0].schemaVersion).toBe(4);
+    expect(storedRaw[0].schemaVersion).toBe(5);
     expect((storedRaw[0].overview as Record<string, unknown>).crossCutting).toBeUndefined();
 
     // Subsequent open should require zero migrations
     const secondOpen = await loadAllProjectsWithMigrationInfo();
     expect(secondOpen.migratedCount).toBe(0);
-    expect(secondOpen.projects[0].schemaVersion).toBe(4);
+    expect(secondOpen.projects[0].schemaVersion).toBe(5);
   });
 
-  it('auto-migrates stored v3 projects to v4 preserving omitted requirement status and assetPath', () => {
+  it('auto-migrates stored v3 projects to v5 preserving omitted requirement status and assetPath', () => {
     const v3Base = createBlankProject('V3 Project');
     const v3Project = {
       ...v3Base,
@@ -207,12 +207,27 @@ describe('Storage backend & legacy quick-specs migration', () => {
     const res = migrateProject(v3Project);
     expect(res.migrated).toBe(true);
     expect(res.fromVersion).toBe(3);
-    expect(res.toVersion).toBe(4);
-    expect(res.project.schemaVersion).toBe(4);
+    expect(res.toVersion).toBe(5);
+    expect(res.project.schemaVersion).toBe(5);
     expect(res.project.features[0].requirements[0].status).toBe('open');
     expect(res.project.designSystem?.assets[0].assetPath).toBe('docs/assets/AST-01-mockup.png');
     expect(res.project.designSystem?.assets[0].dataUrl).toBe('');
-    // Re-running on v4 is a clean no-op
+    // Re-running on v5 is a clean no-op
+    expect(migrateProject(res.project).migrated).toBe(false);
+  });
+
+  it('auto-migrates stored v4 projects to v5 and normalizes docsDir', () => {
+    const v4Base = createBlankProject('V4 Project');
+    const v4Project = {
+      ...v4Base,
+      schemaVersion: 4,
+      docsDir: '/docs//sloth-specs/',
+    };
+    const res = migrateProject(v4Project);
+    expect(res.migrated).toBe(true);
+    expect(res.fromVersion).toBe(4);
+    expect(res.toVersion).toBe(5);
+    expect(res.project.docsDir).toBe('docs/sloth-specs');
     expect(migrateProject(res.project).migrated).toBe(false);
   });
 
@@ -251,7 +266,7 @@ describe('Storage backend & legacy quick-specs migration', () => {
 
   it('deeply normalizes agent-edited JSON missing nested arrays so traceability never crashes', () => {
     const partialAgentProject = {
-      schemaVersion: 4,
+      schemaVersion: 5,
       name: 'Agent Draft',
       counters: {},
       overview: {

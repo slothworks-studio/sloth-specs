@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  buildAdoptRepoPrompt,
   buildAgentPrompt,
   collectReferencedEntityIds,
   suggestPromptMode,
@@ -141,6 +142,32 @@ describe('Work Queue prompt generator', () => {
     const canonical = files.find((f) => f.path === 'docs/sloth-specs.json')!;
     expect(canonical.content).not.toContain('workItems');
     expect(files.some((f) => f.path.includes('queue') || f.path.includes('bugs'))).toBe(false);
+  });
+
+  it('builds a staged Adopt Existing Repo prompt with optional Pass 3 discovery and draft staging', () => {
+    const full = buildAdoptRepoPrompt({
+      projectName: 'Inventory API',
+      docsDir: 'docs/sloth-specs',
+      includeCodebaseDiscovery: true,
+      stageUncertainAsDrafts: true,
+    });
+    expect(full).toContain('docs/sloth-specs/sloth-specs.json');
+    expect(full).toContain('schema/v5.json');
+    expect(full).toContain('Pass 1 — Inventory & Architecture Skeleton');
+    expect(full).toContain('Pass 2 — Documented Features & Requirements');
+    expect(full).toContain('Pass 3 — Undocumented / Shadow Feature Discovery');
+    expect(full).toContain('needs-review');
+    expect(full).toContain('discovered');
+    expect(full).toContain('.sloth-specs/work-queue.json');
+    expect(full).toContain('<!-- sloth-specs:generated -->');
+
+    const docsOnly = buildAdoptRepoPrompt({
+      projectName: 'Inventory API',
+      docsDir: 'docs',
+      includeCodebaseDiscovery: false,
+    });
+    expect(docsOnly).toContain('docs/sloth-specs.json');
+    expect(docsOnly).not.toContain('Pass 3 — Undocumented / Shadow Feature Discovery');
   });
 });
 

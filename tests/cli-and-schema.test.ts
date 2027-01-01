@@ -29,13 +29,14 @@ afterEach(() => {
 });
 
 describe('JSON Schema generation', () => {
-  it('emits valid Draft 2020-12 schemas for docs/sloth-specs.json v4 and work-queue-v1.json', () => {
+  it('emits valid Draft 2020-12 schemas for docs/sloth-specs.json v5 and work-queue-v1.json', () => {
     const specSchema = buildSlothSpecsJsonSchema() as Record<string, unknown>;
     expect(specSchema.$schema).toBe('https://json-schema.org/draft/2020-12/schema');
-    expect(specSchema.$id).toBe('https://specs.slothworks.studio/schema/v4.json');
+    expect(specSchema.$id).toBe('https://specs.slothworks.studio/schema/v5.json');
     expect(specSchema.title).toBe('SlothSpecsProject');
     const props = specSchema.properties as Record<string, unknown>;
-    expect((props.schemaVersion as Record<string, unknown>).const).toBe(4);
+    expect((props.schemaVersion as Record<string, unknown>).const).toBe(5);
+    expect(props.docsDir).toBeDefined();
     expect(props.$schema).toBeDefined();
 
     const wqSchema = buildWorkQueueJsonSchema() as Record<string, unknown>;
@@ -149,5 +150,30 @@ describe('CLI validate & sync commands', () => {
     const repairedJson = JSON.parse(fs.readFileSync(specFile, 'utf8'));
     expect(repairedJson.counters.FEAT).toBe(4);
     expect(repairedJson.designSystem.assets[0].dataUrl).toBeUndefined();
+  });
+
+  it('auto-discovers branded docs/sloth-specs and protects unmarked hand-written docs during sync', async () => {
+    const dir = makeTempDir();
+    fs.mkdirSync(path.join(dir, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'docs/architecture.md'), '# Legacy Hand-Written Arch\n', 'utf8');
+    const sample = { ...createSampleProject(), docsDir: 'docs/sloth-specs' };
+    await syncProjectToFolder(createNodeDirHandle(dir), sample);
+
+    const val = await runValidateCommand(dir);
+    expect(val.ok).toBe(true);
+    expect(val.specPath).toBe(path.join(dir, 'docs/sloth-specs/sloth-specs.json'));
+
+    // Also verify overwrite protection inside a shared docs/ folder
+    const sharedDir = makeTempDir();
+    const sharedSample = createSampleProject();
+    await syncProjectToFolder(createNodeDirHandle(sharedDir), sharedSample);
+    fs.writeFileSync(path.join(sharedDir, 'docs/architecture.md'), '# Human Edited Architecture\n', 'utf8');
+
+    const syncRes = await runSyncCommand(sharedDir);
+    expect(syncRes.protectedPaths).toContain('docs/architecture.md');
+    expect(fs.readFileSync(path.join(sharedDir, 'docs/architecture.md'), 'utf8')).toBe('# Human Edited Architecture\n');
+    const strictSync = await runSyncCommand(sharedDir, { strict: true });
+    expect(strictSync.ok).toBe(false);
+    expect(strictSync.exitCode).toBe(1);
   });
 });

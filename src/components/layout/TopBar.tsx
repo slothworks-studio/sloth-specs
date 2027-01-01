@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Copy,
   Download,
+  FolderGit2,
   FolderOpen,
   FolderSync,
   HelpCircle,
@@ -32,6 +33,7 @@ import { supportsDirectoryAccess } from '../../store/folderSync';
 import { QuickHelpModal } from '../common/QuickHelpModal';
 import { CopyLinkButton } from '../common/CopyLinkButton';
 import { EjectModal } from '../common/EjectModal';
+import { AdoptRepoModal } from '../common/AdoptRepoModal';
 
 interface TopBarProps {
   onOpenMobileNav: () => void;
@@ -76,6 +78,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileNav }) => {
   const [folderMenuOpen, setFolderMenuOpen] = useState(false);
   const [ejectModalOpen, setEjectModalOpen] = useState(false);
   const [ejecting, setEjecting] = useState(false);
+  const [adoptOpen, setAdoptOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [renameVal, setRenameVal] = useState('');
@@ -257,6 +260,17 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileNav }) => {
                       </button>
                     </>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setAdoptOpen(true);
+                    }}
+                    className="qs-btn w-full !text-xs border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
+                  >
+                    <FolderGit2 className="w-3.5 h-3.5" />
+                    Adopt Existing Repo Prompt...
+                  </button>
                 </div>
 
                 <div className="text-[10px] font-mono qs-muted pt-1 border-t qs-border-subtle flex items-center justify-between">
@@ -527,16 +541,24 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileNav }) => {
         </button>
       </div>
       <QuickHelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <AdoptRepoModal
+        open={adoptOpen}
+        defaultProjectName={activeProject?.name ?? ''}
+        defaultDocsDir={activeProject?.docsDir}
+        baseUrl={activeProject?.specAppUrl}
+        onClose={() => setAdoptOpen(false)}
+        onCopySuccess={() => pushToast('Copied Adopt Existing Repo prompt to clipboard', 'success')}
+      />
       <EjectModal
         open={ejectModalOpen}
         mode="folder"
         folderName={folderName}
         busy={ejecting}
         onCancel={() => setEjectModalOpen(false)}
-        onConfirm={async () => {
+        onConfirm={async (strategy) => {
           setEjecting(true);
           try {
-            const ok = await ejectProjectFolder();
+            const ok = await ejectProjectFolder(strategy);
             if (ok) setEjectModalOpen(false);
           } finally {
             setEjecting(false);

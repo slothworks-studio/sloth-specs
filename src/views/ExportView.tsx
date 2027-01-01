@@ -11,6 +11,7 @@ import {
   FileJson,
   FileText,
   FolderArchive,
+  FolderGit2,
   FolderSync,
   Home,
   LogOut,
@@ -26,10 +27,12 @@ import {
   type ExportFile,
 } from '../engine/exporters';
 import { DEFAULT_SPEC_APP_URL } from '../model/deepLinks';
+import { BRANDED_DOCS_DIR, DEFAULT_DOCS_DIR, normalizeDocsDir } from '../model/ids';
 import { triggerDownload } from '../store/storage';
 import { supportsDirectoryAccess } from '../store/folderSync';
 import { headingAnchor, WikiDocPreview } from '../components/common/WikiDocPreview';
 import { EjectModal } from '../components/common/EjectModal';
+import { AdoptRepoModal } from '../components/common/AdoptRepoModal';
 
 const SINGLE_FILE_KEY = '__SINGLE_FILE_MARKDOWN__';
 
@@ -52,15 +55,15 @@ function groupWikiFiles(files: ExportFile[]): FileGroup[] {
   for (const f of files) {
     if (f.path === 'AGENTS.md') {
       groups.Root.push(f);
-    } else if (f.path === 'docs/sloth-specs.json') {
+    } else if (f.path === 'sloth-specs.json' || f.path.endsWith('/sloth-specs.json')) {
       groups['Canonical Spec'].push(f);
-    } else if (f.path.startsWith('docs/features/')) {
+    } else if (f.path.includes('/features/')) {
       groups.Features.push(f);
-    } else if (f.path.startsWith('docs/pages/')) {
+    } else if (f.path.includes('/pages/')) {
       groups.Pages.push(f);
-    } else if (f.path.startsWith('docs/wireframes/')) {
+    } else if (f.path.includes('/wireframes/')) {
       groups['Wireframes & Graphs'].push(f);
-    } else if (f.path.startsWith('docs/assets/')) {
+    } else if (f.path.includes('/assets/')) {
       groups.Assets.push(f);
     } else {
       groups['Core Docs'].push(f);
@@ -102,7 +105,9 @@ export const ExportView: React.FC = () => {
   const [zipping, setZipping] = useState(false);
   const [ejectModalOpen, setEjectModalOpen] = useState(false);
   const [ejecting, setEjecting] = useState(false);
+  const [adoptOpen, setAdoptOpen] = useState(false);
   const previewPaneRef = useRef<HTMLDivElement | null>(null);
+  const effectiveDocsDir = normalizeDocsDir(project.docsDir);
 
   const selectedPath = history[histIdx] ?? 'AGENTS.md';
 
@@ -235,35 +240,99 @@ export const ExportView: React.FC = () => {
           </div>
         </div>
 
-        {/* Repo Folder Sync, Deep Links & Eject strip */}
+        {/* Repo Folder Sync, Deep Links, Docs Folder & Eject strip */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t qs-border-subtle text-xs">
-          <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-            <label
-              htmlFor="spec-app-base-url"
-              className="text-[11px] font-semibold uppercase tracking-wider qs-muted shrink-0"
-            >
-              Deep-Link URL
-            </label>
-            <input
-              id="spec-app-base-url"
-              type="text"
-              aria-label="Spec App Base URL"
-              value={project.specAppUrl ?? ''}
-              placeholder={DEFAULT_SPEC_APP_URL}
-              onChange={(e) =>
-                updateProject(
-                  (prev) => ({
-                    ...prev,
-                    specAppUrl: e.target.value,
-                  }),
-                  { coalesceKey: 'spec-app-url' },
-                )
-              }
-              className="qs-input !py-1 !text-xs font-mono max-w-xs"
-            />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 min-w-0 flex-1">
+            <div className="flex items-center gap-2 min-w-0">
+              <label
+                htmlFor="spec-app-base-url"
+                className="text-[11px] font-semibold uppercase tracking-wider qs-muted shrink-0"
+              >
+                Deep-Link URL
+              </label>
+              <input
+                id="spec-app-base-url"
+                type="text"
+                aria-label="Spec App Base URL"
+                value={project.specAppUrl ?? ''}
+                placeholder={DEFAULT_SPEC_APP_URL}
+                onChange={(e) =>
+                  updateProject(
+                    (prev) => ({
+                      ...prev,
+                      specAppUrl: e.target.value,
+                    }),
+                    { coalesceKey: 'spec-app-url' },
+                  )
+                }
+                className="qs-input !py-1 !text-xs font-mono max-w-[220px]"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <label
+                htmlFor="spec-docs-dir"
+                className="text-[11px] font-semibold uppercase tracking-wider qs-muted shrink-0"
+              >
+                Docs Folder
+              </label>
+              <input
+                id="spec-docs-dir"
+                type="text"
+                aria-label="Docs folder path"
+                value={project.docsDir ?? ''}
+                placeholder={DEFAULT_DOCS_DIR}
+                onChange={(e) =>
+                  updateProject(
+                    (prev) => ({
+                      ...prev,
+                      docsDir: e.target.value,
+                    }),
+                    { coalesceKey: 'spec-docs-dir' },
+                  )
+                }
+                className="qs-input !py-1 !text-xs font-mono w-36"
+              />
+              <button
+                type="button"
+                data-docs-dir-preset={DEFAULT_DOCS_DIR}
+                onClick={() =>
+                  updateProject((prev) => ({ ...prev, docsDir: undefined }))
+                }
+                className={`px-2 py-1 rounded border text-[10px] font-mono shrink-0 cursor-pointer ${
+                  effectiveDocsDir === DEFAULT_DOCS_DIR
+                    ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-700 dark:text-cyan-300'
+                    : 'qs-border-subtle qs-muted hover:bg-slate-500/10'
+                }`}
+              >
+                docs
+              </button>
+              <button
+                type="button"
+                data-docs-dir-preset={BRANDED_DOCS_DIR}
+                onClick={() =>
+                  updateProject((prev) => ({ ...prev, docsDir: BRANDED_DOCS_DIR }))
+                }
+                className={`px-2 py-1 rounded border text-[10px] font-mono shrink-0 cursor-pointer ${
+                  effectiveDocsDir === BRANDED_DOCS_DIR
+                    ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-700 dark:text-emerald-300'
+                    : 'qs-border-subtle qs-muted hover:bg-slate-500/10'
+                }`}
+              >
+                docs/sloth-specs
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setAdoptOpen(true)}
+              className="qs-btn !py-1 !px-2.5 !text-xs border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
+            >
+              <FolderGit2 className="w-3.5 h-3.5" />
+              Adopt Repo Prompt
+            </button>
             {hasDirAccess && (
               folderStatus === 'unlinked' ? (
                 <button
@@ -511,17 +580,26 @@ export const ExportView: React.FC = () => {
         </section>
       </div>
 
+      <AdoptRepoModal
+        open={adoptOpen}
+        defaultProjectName={project.name}
+        defaultDocsDir={project.docsDir}
+        baseUrl={project.specAppUrl}
+        onClose={() => setAdoptOpen(false)}
+        onCopySuccess={() => pushToast('Copied Adopt Existing Repo prompt to clipboard', 'success')}
+      />
+
       <EjectModal
         open={ejectModalOpen}
         mode={ejectMode}
         folderName={folderName}
         busy={ejecting}
         onCancel={() => setEjectModalOpen(false)}
-        onConfirm={async () => {
+        onConfirm={async (strategy) => {
           if (ejectMode === 'folder') {
             setEjecting(true);
             try {
-              const ok = await ejectProjectFolder();
+              const ok = await ejectProjectFolder(strategy);
               if (ok) setEjectModalOpen(false);
             } finally {
               setEjecting(false);

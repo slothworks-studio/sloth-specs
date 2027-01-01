@@ -32,6 +32,32 @@ export type IdPrefix =
   | 'DOC'
   | 'SCR';
 
+export const DEFAULT_DOCS_DIR = 'docs';
+export const BRANDED_DOCS_DIR = 'docs/sloth-specs';
+
+/**
+ * Normalizes a repository-relative docs directory path (e.g. 'docs' or 'docs/sloth-specs').
+ * Rejects traversal segments ('.' / '..') and falls back to DEFAULT_DOCS_DIR when empty.
+ */
+export function normalizeDocsDir(raw?: string): string {
+  if (!raw) return DEFAULT_DOCS_DIR;
+  const cleaned = raw.replace(/\\/g, '/').trim().replace(/^\/+|\/+$/g, '');
+  if (!cleaned) return DEFAULT_DOCS_DIR;
+  const parts = cleaned
+    .split('/')
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0 && p !== '.' && p !== '..');
+  return parts.length > 0 ? parts.join('/') : DEFAULT_DOCS_DIR;
+}
+
+export function specPathForDocsDir(docsDir?: string): string {
+  return `${normalizeDocsDir(docsDir)}/sloth-specs.json`;
+}
+
+export function assetPathForDocsDir(assetFilename: string, docsDir?: string): string {
+  return `${normalizeDocsDir(docsDir)}/assets/${assetFilename}`;
+}
+
 export function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }

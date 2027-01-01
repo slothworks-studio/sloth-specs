@@ -1,5 +1,13 @@
 import type { SlothSpecsProject, WorkItem } from '../model/types';
-import { formatFunctionSignature, formatTypeRef } from '../model/ids';
+import {
+  BRANDED_DOCS_DIR,
+  formatFunctionSignature,
+  formatTypeRef,
+  normalizeDocsDir,
+  slugify,
+  specPathForDocsDir,
+} from '../model/ids';
+import { CURRENT_SCHEMA_VERSION } from '../model/types';
 import { buildEntityDeepLink, normalizeSpecAppUrl } from '../model/deepLinks';
 import { extractMentionIds } from './traceability';
 
@@ -395,5 +403,81 @@ export function buildAgentPrompt(
   }
 
   lines.push('');
+  return lines.join('\n');
+}
+
+export interface AdoptRepoPromptOptions {
+  projectName?: string;
+  docsDir?: string;
+  baseUrl?: string;
+  includeCodebaseDiscovery?: boolean;
+  stageUncertainAsDrafts?: boolean;
+}
+
+/**
+ * Builds a staged, resumable 3-pass prompt for adopting Sloth Specs into an
+ * in-flight repository without overwriting existing hand-written docs.
+ */
+export function buildAdoptRepoPrompt(options?: AdoptRepoPromptOptions): string {
+  const projectName = options?.projectName?.trim() || 'this repository';
+  const projectSlug = slugify(options?.projectName?.trim() || 'my-project');
+  const docsDir = normalizeDocsDir(options?.docsDir ?? BRANDED_DOCS_DIR);
+  const specPath = specPathForDocsDir(docsDir);
+  const baseUrl = normalizeSpecAppUrl(options?.baseUrl);
+  const includeDiscovery = options?.includeCodebaseDiscovery !== false;
+  const stageUncertain = options?.stageUncertainAsDrafts !== false;
+
+  const lines: string[] = [
+    `# Adopt Sloth Specs in ${projectName} (Staged Onboarding)`,
+    '',
+    '## Safety & Layout Rules',
+    `- **Branded docs folder:** Write Sloth Specs files exclusively inside \`${docsDir}/\` (canonical spec: \`${specPath}\`). Set \`"docsDir": "${docsDir}"\`, \`"schemaVersion": ${CURRENT_SCHEMA_VERSION}\`, and \`"$schema": "${baseUrl}/schema/v${CURRENT_SCHEMA_VERSION}.json"\`.`,
+    '- **Never overwrite or move existing docs:** Do **not** delete, move, or rewrite any pre-existing hand-written documentation files. Sloth Specs marks its own generated Markdown/SVG files with `<!-- sloth-specs:generated -->` and skips unmarked files.',
+    '- **Preserve existing `AGENTS.md`:** Append generated Sloth Specs instructions inside `<!-- sloth-specs:start -->` and `<!-- sloth-specs:end -->` markers only (leave every existing rule outside the markers untouched).',
+    '- **Externalized assets:** Keep images/SVGs under `' + `${docsDir}/assets/` + '` and reference them via `assetPath` (never inline base64 `dataUrl` blobs in JSON).',
+    '- **Keep IDs & counters valid:** Assign monotonic IDs (`SCH-01`, `RES-01`, `ROLE-01`, `FEAT-01`, `REQ-01.1`, `SHL-01`, `CMP-01`, `MOD-01`, `ADR-01`, `DOC-01`, `SCR-01`) with matching `counters` (zero-padded `"REQ:05"` for `FEAT-05`). Format `updatedAt` as ISO-8601 UTC.',
+    `- **Deep links:** Reference spec IDs in your summary using \`${baseUrl}/#p=${projectSlug}&id=<ID>\`.`,
+    '',
+    '## Pass 1 — Inventory & Architecture Skeleton (Checkpoint)',
+    '1. Read `README*`, `AGENTS.md` (if present), existing `docs/`, package/build manifests, CI configs, and the top-level directory tree.',
+    `2. Create \`${specPath}\` with the baseline project skeleton:`,
+    '   - `overview`: summary, `stackItems`, `nonNegotiables`, `crossCuttingItems`, and key `decisions` (`ADR-XX`).',
+    '   - `modules` (`MOD-XX`) with accurate platforms, `dependsOn`, and **"Does NOT own"** boundaries.',
+    '   - Core `schemas` (`SCH-XX` using `ref(SCH-XX)` only), `resources` (`RES-XX`), `roles` (`ROLE-XX`), `scripts` (`SCR-XX`), `terminology`, and any catch-all `pages` (`DOC-XX`).',
+    '3. If `sloth-specs` CLI is available, run `sloth-specs validate` and `sloth-specs sync` (otherwise confirm valid JSON and note that Sloth Specs will regenerate docs when linked).',
+    '4. Print a short Pass 1 checkpoint summary before continuing.',
+    '',
+    '## Pass 2 — Documented Features & Requirements (Checkpoint)',
+    '1. Convert existing written specs, README feature lists, roadmaps, and test descriptions into structured `features` (`FEAT-XX`), coarse `shells` (`SHL-XX`) / `components` (`CMP-XX`), and bulleted `requirements` (`REQ-XX.Y`).',
+    '2. Tag **every** extracted requirement with `"tags": ["needs-review"]` and set `"status": "open"` (never mark reverse-engineered requirements `"done"` until the human reviews them).',
+    '3. Wire traceability links so non-deferred requirements connect to `CMP-XX` or `RES-XX[.fn]`, modules own their entities, and components mount cleanly.',
+    '4. Run `sloth-specs validate` and `sloth-specs sync` (if available) and report any remaining Health Audit warnings or contradictions with existing docs.',
+  ];
+
+  if (includeDiscovery) {
+    lines.push(
+      '',
+      '## Pass 3 — Undocumented / Shadow Feature Discovery',
+      '1. Inspect the actual codebase (routes, API endpoints, CLI commands/flags, UI views, menus, background jobs, feature flags, and config toggles) for behavior that is **not** documented in Pass 2.',
+      stageUncertain
+        ? '2. For clearly implemented, intentional features missing from docs, add them as `FEAT-XX` / `REQ-XX.Y` with `"tags": ["discovered", "needs-review"]` and `"status": "open"`. For uncertain, half-finished, or suspicious behavior (possible accidental drift or dead code), **do not** add it to canonical requirements — instead stage it inside gitignored `.sloth-specs/work-queue.json` (ensure `.sloth-specs/` is in `.gitignore`) as `kind: "draft"`, `status: "open"`, tagged with related spec IDs.'
+        : '2. Add all discovered undocumented features as `FEAT-XX` / `REQ-XX.Y` with `"tags": ["discovered", "needs-review"]` and `"status": "open"`, clearly noting the source file path where each behavior was found.',
+      '3. Re-run `sloth-specs validate` and `sloth-specs sync` (if available).',
+    );
+  }
+
+  lines.push(
+    '',
+    '## Final Handoff for Human Review',
+    'Summarize:',
+    '- Counts created: `MOD`, `SCH`, `RES`, `ROLE`, `FEAT`, `REQ` (`needs-review`), and any `discovered` items' +
+      (includeDiscovery && stageUncertain ? ' / `WI-XX` drafts staged in `.sloth-specs/work-queue.json`' : '') +
+      '.',
+    '- Any contradictions found between existing docs and actual code.',
+    '- Validation / Health Audit output (0 errors expected).',
+    '- Reminder for me: open this folder in Sloth Specs, filter **Features** by tag `needs-review`, and click **Verify** (marks `Done` + clears `needs-review`) as I review each requirement.',
+    '',
+  );
+
   return lines.join('\n');
 }

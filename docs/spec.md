@@ -26,7 +26,7 @@
 - **Build Targets:**
   - `npm run dev` — local dev server (`8120` dev, `8121` PWA preview, configured in `vite.base.ts`).
   - `npm run build:cli` — Node 22 ESM CLI bundle (`dist-cli/sloth-specs.mjs`) exposing `validate`, `sync`, and `schema`.
-  - `npm run generate:schema` — emits Draft 2020-12 JSON Schemas to `public/schema/v4.json` and `public/schema/work-queue-v1.json`.
+  - `npm run generate:schema` — emits Draft 2020-12 JSON Schemas to `public/schema/v5.json` and `public/schema/work-queue-v1.json` (while keeping `public/schema/v4.json` hosted for backwards compatibility).
   - `npm run build:singlefile` — Vite build with `vite-plugin-singlefile` producing a single portable `dist-singlefile/sloth-specs.html` that works when opened directly via `file://` or hosted anywhere with zero external network requests.
   - `npm run build:pwa` — Standard Vite build with `vite-plugin-pwa` producing `dist/` with Web App Manifest, icons, hosted `/schema/*`, and offline Service Worker.
   - `npm run typecheck` — `tsc --noEmit`
@@ -320,7 +320,8 @@ export interface ProjectOverview {
 }
 
 export interface SlothSpecsProject {
-  schemaVersion: 4;            // CURRENT_SCHEMA_VERSION (v1–v3 projects auto-migrate on open/import)
+  schemaVersion: 5;            // CURRENT_SCHEMA_VERSION (v1–v4 projects auto-migrate on open/import)
+  docsDir?: string;            // optional relative docs directory (e.g. 'docs' or 'docs/sloth-specs')
   id: string;
   name: string;
   slug: string;
@@ -395,6 +396,13 @@ export interface SlothSpecsProject {
   - Hosted Draft 2020-12 JSON Schemas served at `/schema/v4.json` and `/schema/work-queue-v1.json` (with `Access-Control-Allow-Origin: *` and `max-age=0, must-revalidate`), referenced via `"$schema"` in generated JSON files.
   - Compact **Canonical JSON Edit Checklist** inside managed `AGENTS.md` markers.
   - Local CLI (`dist-cli/sloth-specs.mjs` / `bin.sloth-specs`): `validate [path] [--strict] [--json]`, `sync [dir] [--strict] [--dry-run] [--json]`, and `schema [--work-queue] [--out <file>]`.
+
+- **Schema v5 additions:**
+  - `SlothSpecsProject.docsDir?: string` — optional repository-relative docs directory (`docs` default, or branded `docs/sloth-specs` to keep existing hand-written repo docs isolated). Folder sync and the CLI auto-discover `docs/sloth-specs/sloth-specs.json`, `docs/sloth-specs.json`, `sloth-specs.json`, or a custom path hinted in `AGENTS.md`.
+  - **Overwrite protection (`<!-- sloth-specs:generated -->`):** Every generated non-standalone Markdown file (line 1) and wireframe/graph SVG (immediately after `<svg ...>`) carries an invisible marker. Folder sync & CLI `sync` refuse to overwrite or prune unmarked hand-written files (`protectedPaths`).
+  - **Dual-mode Eject (`detach` | `remove`):** Folder eject supports **Remove completely** (strips only fenced `<!-- sloth-specs:start/end -->` block from `AGENTS.md`, removes `sloth-specs.json`, `.sloth-specs/work-queue.json`, and ONLY files tagged `<!-- sloth-specs:generated -->`, leaving all non-Sloth-Specs rules and docs untouched) alongside **Detach to plain standalone docs**.
+  - **Adopt Existing Repo Prompt (`AdoptRepoModal`):** Staged 3-pass prompt (Pass 1 inventory/skeleton, Pass 2 documented features tagged `needs-review`, optional Pass 3 undocumented/shadow feature discovery tagged `discovered` or staged as `draft` items in `.sloth-specs/work-queue.json`). Paired with a 1-click **Verify** shortcut in `FeaturesView` (`status: 'done'` + clears `'needs-review'`).
+  - Hosted Draft 2020-12 schema at `/schema/v5.json` (`v4.json` remains hosted for backwards compatibility).
 
 ### Screen Details
 1. **Schema Designer:**

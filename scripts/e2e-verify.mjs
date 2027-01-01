@@ -193,6 +193,19 @@ async function main() {
         await page.goto('http://127.0.0.1:8121/', { waitUntil: 'networkidle' });
         await page.getByRole('heading', { name: 'No specs yet' }).waitFor({ state: 'visible' });
         await page.getByRole('button', { name: 'No specs', exact: true }).waitFor({ state: 'visible' });
+        // Verify Adopt Existing Repo prompt modal from empty state
+        await page.getByTestId('adopt-repo-btn').click();
+        const adoptModal = page.getByTestId('adopt-repo-modal');
+        await adoptModal.waitFor({ state: 'visible' });
+        const adoptText = await adoptModal.getByLabel('Adopt existing repo prompt').inputValue();
+        assert.ok(adoptText.includes('docs/sloth-specs'), 'Expected branded docs/sloth-specs in adopt prompt');
+        assert.ok(adoptText.includes('Pass 1') && adoptText.includes('Pass 2') && adoptText.includes('Pass 3'));
+        assert.ok(adoptText.includes('needs-review') && adoptText.includes('discovered'));
+        assert.ok(adoptText.includes('.sloth-specs/work-queue.json'));
+        await adoptModal.getByRole('button', { name: 'Close adopt repo dialog' }).click();
+        await adoptModal.waitFor({ state: 'hidden' });
+        console.log('  OK: Adopt Existing Repo 3-pass prompt modal verified');
+
         await page.getByLabel('New Spec').fill('Temp Spec');
         await page.getByRole('button', { name: 'Create Spec' }).click();
         assert.equal(await page.getByLabel('Project name').inputValue(), 'Temp Spec');
@@ -559,6 +572,15 @@ async function main() {
         await page.getByTestId('requirement-inspector').getByRole('button', { name: 'Add', exact: true }).click();
         await page.getByRole('button', { name: 'Remove tag MVP' }).waitFor({ state: 'visible' });
         await page.getByRole('button', { name: 'Remove tag MVP' }).click();
+        // 1-click Verify & clear needs-review tag
+        await page.getByLabel('Add requirement tag').fill('needs-review');
+        await page.getByTestId('requirement-inspector').getByRole('button', { name: 'Add', exact: true }).click();
+        await page.locator('[data-req-verify="REQ-01.1"]').waitFor({ state: 'visible' });
+        await page.locator('[data-req-verify="REQ-01.1"]').click();
+        assert.equal(await page.locator('[data-req-verify="REQ-01.1"]').count(), 0);
+        assert.equal((await page.locator('[data-req-status-toggle="REQ-01.1"]').innerText()).trim(), 'Done');
+        await page.locator('[data-req-status-toggle="REQ-01.1"]').click(); // Deferred
+        await page.locator('[data-req-status-toggle="REQ-01.1"]').click(); // Open
         assert.equal(await page.locator('select').count(), 0);
         await assertNoOverlaps(page, 'Features + Requirement Inspector (1440x960)');
         await page.setViewportSize({ width: 1024, height: 768 });
@@ -698,14 +720,17 @@ async function main() {
         await page.getByRole('heading', { name: 'Module Map' }).waitFor({ state: 'visible' });
         console.log('  OK: Requirement status cycling (Open/Done/Deferred), deferred warning suppression, [x] export & Backlink jump verified');
 
-        // Verify hosted JSON Schema endpoint on local static preview server
+        // Verify hosted JSON Schemas (both v5 and backwards-compatible v4) on local preview server
         const schemaCheck = await page.evaluate(async () => {
-          const r = await fetch('/schema/v4.json');
-          return { status: r.status, json: await r.json() };
+          const r5 = await fetch('/schema/v5.json');
+          const r4 = await fetch('/schema/v4.json');
+          return { s5: r5.status, j5: await r5.json(), s4: r4.status, j4: await r4.json() };
         });
-        assert.equal(schemaCheck.status, 200);
-        assert.equal(schemaCheck.json.title, 'SlothSpecsProject');
-        console.log('  OK: /schema/v4.json served cleanly');
+        assert.equal(schemaCheck.s5, 200);
+        assert.equal(schemaCheck.j5.title, 'SlothSpecsProject');
+        assert.equal(schemaCheck.s4, 200);
+        assert.equal(schemaCheck.j4.title, 'SlothSpecsProject');
+        console.log('  OK: /schema/v5.json and /schema/v4.json served cleanly');
 
         // Export Studio: Rendered Wiki Preview navigation + inline SVG + Raw toggle + Eject modal + ZIP download
         await page.locator('aside nav').getByRole('button', { name: /Export/ }).click();
@@ -742,6 +767,16 @@ async function main() {
         await exportSidebar.getByRole('button', { name: 'docs/assets/AST-01-calculator-layout-mockup.svg' }).click();
         await page.getByTestId('export-svg-preview').locator('svg').waitFor({ state: 'visible' });
         await assertNoOverlaps(page, 'Export Studio');
+
+        // Export Studio: Docs Folder preset toggle (docs/sloth-specs <-> docs)
+        await page.locator('[data-docs-dir-preset="docs/sloth-specs"]').click();
+        await page.waitForTimeout(100);
+        await exportSidebar.getByRole('button', { name: 'docs/sloth-specs/sloth-specs.json' }).waitFor({ state: 'visible' });
+        await exportSidebar.getByRole('button', { name: 'docs/sloth-specs/architecture.md' }).waitFor({ state: 'visible' });
+        await page.locator('[data-docs-dir-preset="docs"]').click();
+        await page.waitForTimeout(100);
+        await exportSidebar.getByRole('button', { name: 'docs/sloth-specs.json' }).waitFor({ state: 'visible' });
+        console.log('  OK: Export Studio Docs Folder preset (docs/sloth-specs <-> docs) verified');
 
         await exportSidebar.getByRole('button', { name: 'Combined Single-File Markdown' }).click();
         assert.ok((await page.getByTestId('export-code-preview').innerText()).includes('RustCalc — Combined System Specification'));
@@ -853,9 +888,9 @@ async function main() {
         assert.equal(idbInfo.version, 3, `Expected IndexedDB v3, got ${idbInfo.version}`);
         assert.ok(idbInfo.stores.includes('folderHandles'), `Expected folderHandles store, got: ${idbInfo.stores.join(', ')}`);
         assert.ok(idbInfo.stores.includes('workItems'), `Expected workItems store, got: ${idbInfo.stores.join(', ')}`);
-        assert.equal(idbInfo.schemaVersion, 4, `Expected project upgraded to schemaVersion 4, got ${idbInfo.schemaVersion}`);
+        assert.equal(idbInfo.schemaVersion, 5, `Expected project upgraded to schemaVersion 5, got ${idbInfo.schemaVersion}`);
         assert.equal(upErrors.length, 0, `IDB upgrade errors: ${upErrors.join(' | ')}`);
-        console.log('  OK: IndexedDB v1 -> v3 upgrade (folderHandles + workItems) & v2 -> v4 project auto-migration verified');
+        console.log('  OK: IndexedDB v1 -> v3 upgrade (folderHandles + workItems) & v2 -> v5 project auto-migration verified');
         await upgradeContext.close();
       } finally {
         server.close();

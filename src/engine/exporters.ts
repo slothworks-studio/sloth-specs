@@ -6,7 +6,15 @@ import {
   type ShellDef,
   type ComponentDef,
 } from '../model/types';
-import { formatFunctionSignature, formatTypeRef, slugify } from '../model/ids';
+import {
+  assetPathForDocsDir,
+  DEFAULT_DOCS_DIR,
+  formatFunctionSignature,
+  formatTypeRef,
+  normalizeDocsDir,
+  slugify,
+  specPathForDocsDir,
+} from '../model/ids';
 import { GRID_DIMS } from '../model/grid';
 import {
   AUDIT_RULE_LABELS,
@@ -39,6 +47,7 @@ import { buildEntityDeepLink, normalizeSpecAppUrl } from '../model/deepLinks';
 
 export const SLOTH_SPECS_START = '<!-- sloth-specs:start -->';
 export const SLOTH_SPECS_END = '<!-- sloth-specs:end -->';
+export const SLOTH_SPECS_GENERATED_MARKER = '<!-- sloth-specs:generated -->';
 
 export interface ExportFile {
   path: string;
@@ -51,6 +60,19 @@ export interface WikiExportOptions {
   standalone?: boolean;
   includeCanonicalJson?: boolean;
   baseUrl?: string;
+  docsDir?: string;
+}
+
+export function markGeneratedMarkdown(content: string): string {
+  if (content.startsWith(`${SLOTH_SPECS_GENERATED_MARKER}\n`)) return content;
+  return `${SLOTH_SPECS_GENERATED_MARKER}\n${content}`;
+}
+
+export function markGeneratedSvg(svg: string): string {
+  if (svg.includes(SLOTH_SPECS_GENERATED_MARKER)) return svg;
+  const openTagEnd = svg.indexOf('>');
+  if (openTagEnd === -1) return svg;
+  return `${svg.slice(0, openTagEnd + 1)}\n${SLOTH_SPECS_GENERATED_MARKER}${svg.slice(openTagEnd + 1)}`;
 }
 
 export function featureFilename(id: string, title: string): string {
@@ -229,9 +251,11 @@ function buildPageMd(project: SlothSpecsProject, pageId: string): string {
 
 export function buildAgentsMd(
   project: SlothSpecsProject,
-  options?: { standalone?: boolean; baseUrl?: string },
+  options?: { standalone?: boolean; baseUrl?: string; docsDir?: string },
 ): string {
   const standalone = options?.standalone === true;
+  const docsDir = normalizeDocsDir(options?.docsDir ?? project.docsDir);
+  const specPath = specPathForDocsDir(docsDir);
   const baseUrl = normalizeSpecAppUrl(options?.baseUrl ?? project.specAppUrl);
   const exampleReq =
     project.features.flatMap((f) => f.requirements)[0]?.id ??
@@ -240,13 +264,13 @@ export function buildAgentsMd(
   const exampleLink = buildEntityDeepLink(project.slug || 'project', exampleReq, baseUrl);
 
   const featLines = project.features
-    .map((f) => `- [${f.id} — ${f.title}](docs/features/${featureFilename(f.id, f.title)}) (\`${f.priority}\`)`)
+    .map((f) => `- [${f.id} — ${f.title}](${docsDir}/features/${featureFilename(f.id, f.title)}) (\`${f.priority}\`)`)
     .join('\n');
   const scriptLines = (project.scripts ?? [])
-    .map((s) => `- [\`${s.id}\` — ${s.name || 'Untitled Script'}](docs/scripts.md#${s.id.toLowerCase()})${s.usage.trim() ? ` — ${s.usage.trim()}` : ''}${s.command.trim() ? ` (\`${s.command.trim()}\`)` : ''}`)
+    .map((s) => `- [\`${s.id}\` — ${s.name || 'Untitled Script'}](${docsDir}/scripts.md#${s.id.toLowerCase()})${s.usage.trim() ? ` — ${s.usage.trim()}` : ''}${s.command.trim() ? ` (\`${s.command.trim()}\`)` : ''}`)
     .join('\n');
   const pageLines = (project.pages ?? [])
-    .map((p) => `- [${p.id} — ${p.title || 'Untitled Page'}](docs/pages/${pageFilename(p.id, p.title || p.id)})${p.summary.trim() ? ` — ${p.summary.trim()}` : ''}`)
+    .map((p) => `- [${p.id} — ${p.title || 'Untitled Page'}](${docsDir}/pages/${pageFilename(p.id, p.title || p.id)})${p.summary.trim() ? ` — ${p.summary.trim()}` : ''}`)
     .join('\n');
 
   const lines: string[] = [
@@ -254,46 +278,47 @@ export function buildAgentsMd(
     `# ${project.name} — Agent Instructions`,
     '',
     '## Source of Truth',
-    '- Read [docs/architecture.md](docs/architecture.md) first as the authoritative architecture, module boundary, and decision record.',
-    '- Read [docs/terminology.md](docs/terminology.md) for project-specific terminology and definitions.',
-    '- Read [docs/scripts.md](docs/scripts.md) for project utility scripts, dev commands, and deployment steps.',
-    '- Follow [docs/data-model.md](docs/data-model.md) for all data shapes (`ref(SCH-XX)` — never duplicate embedded schemas).',
-    '- Follow [docs/resources.md](docs/resources.md) for typed external API/sensor/service contracts.',
-    '- Follow [docs/ui-ux.md](docs/ui-ux.md) and `docs/wireframes/*.svg` for coarse shell layouts and click-through navigation.',
-    '- Follow [docs/design-system.md](docs/design-system.md) for color palette, custom tokens, design rules, and `docs/assets/*` reference mockups.',
-    '- Check [docs/traceability.md](docs/traceability.md) to verify every feature, schema, resource, role, component, and module aligns.',
+    `- Read [${docsDir}/architecture.md](${docsDir}/architecture.md) first as the authoritative architecture, module boundary, and decision record.`,
+    `- Read [${docsDir}/terminology.md](${docsDir}/terminology.md) for project-specific terminology and definitions.`,
+    `- Read [${docsDir}/scripts.md](${docsDir}/scripts.md) for project utility scripts, dev commands, and deployment steps.`,
+    `- Follow [${docsDir}/data-model.md](${docsDir}/data-model.md) for all data shapes (\`ref(SCH-XX)\` — never duplicate embedded schemas).`,
+    `- Follow [${docsDir}/resources.md](${docsDir}/resources.md) for typed external API/sensor/service contracts.`,
+    `- Follow [${docsDir}/ui-ux.md](${docsDir}/ui-ux.md) and \`${docsDir}/wireframes/*.svg\` for coarse shell layouts and click-through navigation.`,
+    `- Follow [${docsDir}/design-system.md](${docsDir}/design-system.md) for color palette, custom tokens, design rules, and \`${docsDir}/assets/*\` reference mockups.`,
+    `- Check [${docsDir}/traceability.md](${docsDir}/traceability.md) to verify every feature, schema, resource, role, component, and module aligns.`,
     ...(standalone
       ? []
       : [
-          '- Structured canonical spec: [`docs/sloth-specs.json`](docs/sloth-specs.json).',
+          `- Structured canonical spec: [\`${specPath}\`](${specPath}).`,
         ]),
     '',
     ...(standalone
       ? []
       : [
           '## Working with Sloth Specs',
-          '- **`docs/sloth-specs.json` is the canonical editable spec.** When requirements, schemas, scripts, pages, or ADRs change during development, edit `docs/sloth-specs.json` directly (preserve stable IDs and increment `counters.<PREFIX>` when adding new items; never reuse deleted IDs).',
-          '- **Do not hand-edit generated views** (`docs/wireframes/*.svg`, `docs/traceability.md`, or Mermaid diagrams in `docs/*.md`). Sloth Specs reloads `docs/sloth-specs.json` and regenerates changed docs automatically.',
+          `- **\`${specPath}\` is the canonical editable spec.** When requirements, schemas, scripts, pages, or ADRs change during development, edit \`${specPath}\` directly (preserve stable IDs and increment \`counters.<PREFIX>\` when adding new items; never reuse deleted IDs).`,
+          `- **Do not hand-edit generated views** (\`${docsDir}/wireframes/*.svg\`, \`${docsDir}/traceability.md\`, or Mermaid diagrams in \`${docsDir}/*.md\`). Sloth Specs reloads \`${specPath}\` and regenerates changed docs automatically.`,
           `- **Always deep-link IDs in conversation:** When discussing requirements, rules, schemas, scripts, or ADRs — especially when flagging a contradiction or asking for a decision — format IDs as clickable links using \`${baseUrl}/#p=${project.slug || 'project'}&id=<ID>\` (e.g., [\`${exampleReq}\`](${exampleLink})).`,
-          '- **Keep scripts up to date:** Whenever you add or modify helper scripts, build commands, CI jobs, or deploy commands, update the `scripts` array in `docs/sloth-specs.json` (`SCR-XX`, free-text `usage`).',
+          `- **Keep scripts up to date:** Whenever you add or modify helper scripts, build commands, CI jobs, or deploy commands, update the \`scripts\` array in \`${specPath}\` (\`SCR-XX\`, free-text \`usage\`).`,
           '- **Do not edit outside the `sloth-specs` markers** when updating generated sections; custom project rules outside the markers are preserved.',
           '',
           '### Canonical JSON Edit Checklist',
           '- **Monotonic counters:** Keep `counters.<PREFIX>` ≥ the highest ID number (zero-padded feature keys: `"REQ:05"` for `FEAT-05`; `"AREA"` for shell areas). Never reuse deleted IDs.',
-          '- **Requirement `status`:** Set `"open" | "done" | "deferred"` on each `REQ-XX.Y`. Flip to `"done"` when verified so `docs/features/*.md` renders `- [x]`; use `"deferred"` for out-of-scope future items to suppress unlinked audit warnings.',
+          `- **Requirement \`status\`:** Set \`"open" | "done" | "deferred"\` on each \`REQ-XX.Y\`. Flip to \`"done"\` when verified so \`${docsDir}/features/*.md\` renders \`- [x]\`; use \`"deferred"\` for out-of-scope future items to suppress unlinked audit warnings.`,
           '- **Zero-warning traceability:** Add new `FEAT-XX` IDs to both owning `MOD-XX.featureIds` and `SHL-XX.featureIds` (plus `shellIds`/`componentIds`/`resourceIds` on modules); link non-deferred `REQ-XX.Y` to a `CMP-XX` or `RES-XX[.fn]`; mount every `CMP-XX` in a shell area, nav rule, slot, or click-through action.',
-          '- **Externalized assets:** Store images/SVGs under `docs/assets/` and reference them with `assetPath: "docs/assets/AST-XX-..."` in `docs/sloth-specs.json` — do not inline base64 `dataUrl` blobs.',
+          `- **Externalized assets:** Store images/SVGs under \`${docsDir}/assets/\` and reference them with \`assetPath: "${docsDir}/assets/AST-XX-..."\` in \`${specPath}\` — do not inline base64 \`dataUrl\` blobs.`,
+          `- **Overwrite protection:** Generated Markdown/SVG files carry \`${SLOTH_SPECS_GENERATED_MARKER}\`. Sloth Specs refuses to overwrite unmarked hand-written files; keep custom docs separate or set \`"docsDir": "docs/sloth-specs"\`.`,
           '- **Timestamps:** Format `updatedAt` as ISO-8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`).',
           '- **Local work queue:** If `.sloth-specs/work-queue.json` exists (gitignored), update `WI-XX` `status` and `resolutionNote` directly there; never commit `.sloth-specs/`.',
-          '- **Validate & sync locally:** Run `sloth-specs validate` to check schema, counters, asset paths, and the 7-rule Health Audit, or `sloth-specs sync` to validate and regenerate `docs/*.md`, SVGs, and fenced `AGENTS.md`.',
+          '- **Validate & sync locally:** Run `sloth-specs validate` to check schema, counters, asset paths, and the 7-rule Health Audit, or `sloth-specs sync` to validate and regenerate Markdown, SVGs, and fenced `AGENTS.md`.',
           '',
         ]),
     '## Execution Guidelines',
     '1. Build in **vertical slices**, implementing one Feature (`FEAT-XX`) end-to-end at a time with tests.',
     '2. Keep stable IDs (`SCH-XX`, `RES-XX`, `ROLE-XX`, `FEAT-XX`, `REQ-XX.Y`, `SHL-XX`, `CMP-XX`, `MOD-XX`, `ADR-XX`) referenced in code comments or commit notes where helpful.',
-    '3. Respect each module\'s **"Does NOT own"** boundary in [docs/modules.md](docs/modules.md).',
+    `3. Respect each module's **"Does NOT own"** boundary in [${docsDir}/modules.md](${docsDir}/modules.md).`,
     ...(standalone
-      ? ['4. Keep [docs/scripts.md](docs/scripts.md) updated whenever helper scripts, test commands, or deploy steps change.']
+      ? [`4. Keep [${docsDir}/scripts.md](${docsDir}/scripts.md) updated whenever helper scripts, test commands, or deploy steps change.`]
       : []),
     '',
     '## Scripts & Utilities',
@@ -343,8 +368,12 @@ export function mergeManagedAgentsMd(
 export function ejectAgentsMdContent(
   existingContent: string | null | undefined,
   project: SlothSpecsProject,
+  options?: { docsDir?: string },
 ): string {
-  const standaloneBlock = buildAgentsMd(project, { standalone: true }).trim();
+  const standaloneBlock = buildAgentsMd(project, {
+    standalone: true,
+    docsDir: options?.docsDir ?? project.docsDir,
+  }).trim();
   if (!existingContent || !existingContent.trim()) {
     return `${standaloneBlock}\n`;
   }
@@ -356,6 +385,29 @@ export function ejectAgentsMdContent(
     return `${standaloneBlock}\n`;
   }
   return `${existingContent.replace(/\s+$/, '')}\n\n${standaloneBlock}\n`;
+}
+
+/**
+ * Removes ONLY the fenced Sloth Specs instruction block from AGENTS.md,
+ * leaving every non-Sloth-Specs rule/section untouched.
+ */
+export function stripManagedAgentsMd(
+  existingContent: string | null | undefined,
+): { content: string; removedEntireFile: boolean; stripped: boolean } {
+  if (!existingContent) {
+    return { content: '', removedEntireFile: false, stripped: false };
+  }
+  if (!MANAGED_BLOCK_RE.test(existingContent)) {
+    return { content: existingContent, removedEntireFile: false, stripped: false };
+  }
+  const remaining = existingContent
+    .replace(MANAGED_BLOCK_RE, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (!remaining) {
+    return { content: '', removedEntireFile: true, stripped: true };
+  }
+  return { content: `${remaining}\n`, removedEntireFile: false, stripped: true };
 }
 
 function buildArchitectureMd(project: SlothSpecsProject): string {
@@ -701,12 +753,13 @@ function buildShellDocBlock(shl: ShellDef, project: SlothSpecsProject, includeSv
         '```',
       ].join('\n');
 
+  const docsDir = normalizeDocsDir(project.docsDir);
   const assetLines = (shl.assetIds ?? []).map((id) => {
     const asset = project.designSystem?.assets.find((a) => a.id === id);
     if (!asset) return `- \`${id}\``;
     return includeSvgLink
       ? `- ![${asset.title}](./assets/${assetExportFilename(asset)}) (\`${asset.id}\` — ${asset.title})`
-      : `- \`${asset.id}\` — ${asset.title} (\`docs/assets/${assetExportFilename(asset)}\`)`;
+      : `- \`${asset.id}\` — ${asset.title} (\`${assetPathForDocsDir(assetExportFilename(asset), docsDir)}\`)`;
   });
 
   return [
@@ -764,12 +817,13 @@ function buildComponentDocBlock(cmp: ComponentDef, project: SlothSpecsProject, i
         '```',
       ].join('\n');
 
+  const docsDir = normalizeDocsDir(project.docsDir);
   const assetLines = (cmp.assetIds ?? []).map((id) => {
     const asset = project.designSystem?.assets.find((a) => a.id === id);
     if (!asset) return `- \`${id}\``;
     return includeSvgLink
       ? `- ![${asset.title}](./assets/${assetExportFilename(asset)}) (\`${asset.id}\` — ${asset.title})`
-      : `- \`${asset.id}\` — ${asset.title} (\`docs/assets/${assetExportFilename(asset)}\`)`;
+      : `- \`${asset.id}\` — ${asset.title} (\`${assetPathForDocsDir(assetExportFilename(asset), docsDir)}\`)`;
   });
 
   return [
@@ -942,6 +996,7 @@ function buildDesignSystemMd(project: SlothSpecsProject, includeAssetLinks: bool
           .join('\n')
       : '_No design rules defined yet._';
 
+  const docsDir = normalizeDocsDir(project.docsDir);
   const assetLines =
     ds.assets.length > 0
       ? ds.assets
@@ -949,7 +1004,7 @@ function buildDesignSystemMd(project: SlothSpecsProject, includeAssetLinks: bool
             const fn = assetExportFilename(a);
             const size = formatByteSize(a.byteSize);
             const dims = a.width && a.height ? `${a.width}×${a.height}` : '—';
-            const link = includeAssetLinks ? `![${a.title}](./assets/${fn})` : `\`docs/assets/${fn}\``;
+            const link = includeAssetLinks ? `![${a.title}](./assets/${fn})` : `\`${assetPathForDocsDir(fn, docsDir)}\``;
             return `- **${a.id} — ${a.title}** (\`${a.kind}\`, ${dims}, ${size})${a.notes ? `: ${resolveMentionsToWikiLinks(a.notes, project, false)}` : ''}\n  ${link}`;
           })
           .join('\n')
@@ -1037,19 +1092,22 @@ function buildTraceabilityMd(project: SlothSpecsProject): string {
  */
 export function serializeCanonicalProjectJson(
   project: SlothSpecsProject,
-  options?: { baseUrl?: string },
+  options?: { baseUrl?: string; docsDir?: string },
 ): string {
   const baseUrl = normalizeSpecAppUrl(options?.baseUrl ?? project.specAppUrl);
+  const docsDir = normalizeDocsDir(options?.docsDir ?? project.docsDir);
   const { designSystem, ...rest } = project;
   const canonicalDesignSystem = designSystem
     ? {
         ...designSystem,
         assets: designSystem.assets.map((asset) => {
-          const { dataUrl: _dataUrl, ...assetMeta } = asset;
-          void _dataUrl;
+          const { dataUrl, ...assetMeta } = asset;
           return {
             ...assetMeta,
-            assetPath: asset.assetPath?.trim() || `docs/assets/${assetExportFilename(asset)}`,
+            assetPath:
+              dataUrl || !asset.assetPath?.trim()
+                ? assetPathForDocsDir(assetExportFilename(asset), docsDir)
+                : asset.assetPath.trim(),
           };
         }),
       }
@@ -1058,6 +1116,7 @@ export function serializeCanonicalProjectJson(
   const canonical: Record<string, unknown> = {
     $schema: `${baseUrl}/schema/v${CURRENT_SCHEMA_VERSION}.json`,
     ...rest,
+    ...(docsDir !== DEFAULT_DOCS_DIR ? { docsDir } : {}),
     ...(canonicalDesignSystem ? { designSystem: canonicalDesignSystem } : {}),
   };
 
@@ -1072,48 +1131,51 @@ export function generateWikiFiles(
   const includeCanonicalJson =
     options?.includeCanonicalJson !== undefined ? options.includeCanonicalJson : !standalone;
   const baseUrl = normalizeSpecAppUrl(options?.baseUrl ?? project.specAppUrl);
+  const docsDir = normalizeDocsDir(options?.docsDir ?? project.docsDir);
+  const wrapMd = (content: string) => (standalone ? content : markGeneratedMarkdown(content));
+  const wrapSvg = (svg: string) => (standalone ? svg : markGeneratedSvg(svg));
 
   const files: ExportFile[] = [
-    { path: 'AGENTS.md', content: buildAgentsMd(project, { standalone, baseUrl }), kind: 'markdown' },
-    { path: 'docs/architecture.md', content: buildArchitectureMd(project), kind: 'markdown' },
-    { path: 'docs/terminology.md', content: buildTerminologyMd(project), kind: 'markdown' },
-    { path: 'docs/scripts.md', content: buildScriptsMd(project), kind: 'markdown' },
-    { path: 'docs/data-model.md', content: buildDataModelMd(project), kind: 'markdown' },
-    { path: 'docs/resources.md', content: buildResourcesMd(project), kind: 'markdown' },
-    { path: 'docs/roles.md', content: buildRolesMd(project), kind: 'markdown' },
-    { path: 'docs/modules.md', content: buildModulesMd(project), kind: 'markdown' },
-    { path: 'docs/ui-ux.md', content: buildUiUxMd(project, true), kind: 'markdown' },
-    { path: 'docs/design-system.md', content: buildDesignSystemMd(project, true), kind: 'markdown' },
+    { path: 'AGENTS.md', content: buildAgentsMd(project, { standalone, baseUrl, docsDir }), kind: 'markdown' },
+    { path: `${docsDir}/architecture.md`, content: wrapMd(buildArchitectureMd(project)), kind: 'markdown' },
+    { path: `${docsDir}/terminology.md`, content: wrapMd(buildTerminologyMd(project)), kind: 'markdown' },
+    { path: `${docsDir}/scripts.md`, content: wrapMd(buildScriptsMd(project)), kind: 'markdown' },
+    { path: `${docsDir}/data-model.md`, content: wrapMd(buildDataModelMd(project)), kind: 'markdown' },
+    { path: `${docsDir}/resources.md`, content: wrapMd(buildResourcesMd(project)), kind: 'markdown' },
+    { path: `${docsDir}/roles.md`, content: wrapMd(buildRolesMd(project)), kind: 'markdown' },
+    { path: `${docsDir}/modules.md`, content: wrapMd(buildModulesMd(project)), kind: 'markdown' },
+    { path: `${docsDir}/ui-ux.md`, content: wrapMd(buildUiUxMd(project, true)), kind: 'markdown' },
+    { path: `${docsDir}/design-system.md`, content: wrapMd(buildDesignSystemMd(project, true)), kind: 'markdown' },
   ];
 
   for (const page of project.pages ?? []) {
     files.push({
-      path: `docs/pages/${pageFilename(page.id, page.title || page.id)}`,
-      content: buildPageMd(project, page.id),
+      path: `${docsDir}/pages/${pageFilename(page.id, page.title || page.id)}`,
+      content: wrapMd(buildPageMd(project, page.id)),
       kind: 'markdown',
     });
   }
 
   for (const feat of project.features) {
     files.push({
-      path: `docs/features/${featureFilename(feat.id, feat.title)}`,
-      content: buildFeatureMd(project, feat.id),
+      path: `${docsDir}/features/${featureFilename(feat.id, feat.title)}`,
+      content: wrapMd(buildFeatureMd(project, feat.id)),
       kind: 'markdown',
     });
   }
 
   for (const shl of project.shells) {
     files.push({
-      path: `docs/wireframes/${wireframeFilename(shl.id, shl.title)}`,
-      content: renderShellToSvg(shl, project.components),
+      path: `${docsDir}/wireframes/${wireframeFilename(shl.id, shl.title)}`,
+      content: wrapSvg(renderShellToSvg(shl, project.components)),
       kind: 'svg',
     });
   }
 
   for (const cmp of project.components) {
     files.push({
-      path: `docs/wireframes/${wireframeFilename(cmp.id, cmp.title)}`,
-      content: renderComponentToSvg(cmp),
+      path: `${docsDir}/wireframes/${wireframeFilename(cmp.id, cmp.title)}`,
+      content: wrapSvg(renderComponentToSvg(cmp)),
       kind: 'svg',
     });
   }
@@ -1122,24 +1184,24 @@ export function generateWikiFiles(
   const modBuilt = buildSystemGraph(project, { visibleKinds: ['module'] });
   const modLayout = computeGraphLayout(modBuilt.nodes, modBuilt.edges, { mode: 'module' });
   files.push({
-    path: 'docs/wireframes/architecture-modules.svg',
-    content: renderGraphToSvg(modLayout, { title: `${project.name} — Module Architecture` }),
+    path: `${docsDir}/wireframes/architecture-modules.svg`,
+    content: wrapSvg(renderGraphToSvg(modLayout, { title: `${project.name} — Module Architecture` })),
     kind: 'svg',
   });
 
   const erBuilt = buildSystemGraph(project, { visibleKinds: ['schema'] });
   const erLayout = computeGraphLayout(erBuilt.nodes, erBuilt.edges, { mode: 'schema' });
   files.push({
-    path: 'docs/wireframes/data-model-er.svg',
-    content: renderGraphToSvg(erLayout, { title: `${project.name} — Schema Reference Graph` }),
+    path: `${docsDir}/wireframes/data-model-er.svg`,
+    content: wrapSvg(renderGraphToSvg(erLayout, { title: `${project.name} — Schema Reference Graph` })),
     kind: 'svg',
   });
 
   const sysBuilt = buildSystemGraph(project, { visibleKinds: DEFAULT_SYSTEM_GRAPH_KINDS });
   const sysLayout = computeGraphLayout(sysBuilt.nodes, sysBuilt.edges, { mode: 'system' });
   files.push({
-    path: 'docs/wireframes/system-overview.svg',
-    content: renderGraphToSvg(sysLayout, { title: `${project.name} — System Overview Graph` }),
+    path: `${docsDir}/wireframes/system-overview.svg`,
+    content: wrapSvg(renderGraphToSvg(sysLayout, { title: `${project.name} — System Overview Graph` })),
     kind: 'svg',
   });
 
@@ -1150,13 +1212,13 @@ export function generateWikiFiles(
     if (asset.mimeType === 'image/svg+xml' || fname.endsWith('.svg')) {
       const svgText = new TextDecoder().decode(dataUrlToBytes(asset.dataUrl));
       files.push({
-        path: `docs/assets/${fname}`,
+        path: assetPathForDocsDir(fname, docsDir),
         content: svgText,
         kind: 'svg',
       });
     } else {
       files.push({
-        path: `docs/assets/${fname}`,
+        path: assetPathForDocsDir(fname, docsDir),
         content: `[Binary image asset: ${asset.title} (${formatByteSize(asset.byteSize)})]`,
         kind: 'binary',
         dataUrl: asset.dataUrl,
@@ -1165,15 +1227,15 @@ export function generateWikiFiles(
   }
 
   files.push({
-    path: 'docs/traceability.md',
-    content: buildTraceabilityMd(project),
+    path: `${docsDir}/traceability.md`,
+    content: wrapMd(buildTraceabilityMd(project)),
     kind: 'markdown',
   });
 
   if (includeCanonicalJson) {
     files.push({
-      path: 'docs/sloth-specs.json',
-      content: serializeCanonicalProjectJson(project, { baseUrl }),
+      path: specPathForDocsDir(docsDir),
+      content: serializeCanonicalProjectJson(project, { baseUrl, docsDir }),
       kind: 'json',
     });
   }

@@ -13,6 +13,7 @@ import {
   mergeManagedAgentsMd,
   serializeCanonicalProjectJson,
   SLOTH_SPECS_END,
+  SLOTH_SPECS_GENERATED_MARKER,
   SLOTH_SPECS_START,
 } from '../src/engine/exporters';
 import { resolveWikiRelativePath } from '../src/components/common/WikiDocPreview';
@@ -111,7 +112,7 @@ describe('Folder sync engine & Eject (in-memory directory handle)', () => {
   it('syncs diff-only, prunes stale generated files, reloads agent edits with counter repair, and ejects cleanly', async () => {
     const repo = createMemoryDirHandle('rustcalc-repo');
     repo.seedTextFile('AGENTS.md', '# My Custom Rules\n- Run tests before commit.\n');
-    repo.seedTextFile('docs/features/FEAT-99-stale.md', '# Old feature\n');
+    repo.seedTextFile('docs/features/FEAT-99-stale.md', `${SLOTH_SPECS_GENERATED_MARKER}\n# Old feature\n`);
 
     const sample = createSampleProject();
     const first = await syncProjectToFolder(repo, sample);
@@ -151,8 +152,8 @@ describe('Folder sync engine & Eject (in-memory directory handle)', () => {
       expect(migrateProject(reloaded.project).migrated).toBe(false);
     }
 
-    // Eject removes docs/sloth-specs.json, strips markers, preserves custom rules & docs
-    const ejectRes = await ejectSlothSpecsFromFolder(repo, sample);
+    // Eject (detach strategy) removes docs/sloth-specs.json, strips markers, preserves custom rules & docs
+    const ejectRes = await ejectSlothSpecsFromFolder(repo, sample, 'detach');
     expect(ejectRes.removedJson).toBe(true);
     const afterEject = repo.dumpTextFiles();
     expect(afterEject[CANONICAL_SPEC_PATH]).toBeUndefined();
@@ -161,6 +162,46 @@ describe('Folder sync engine & Eject (in-memory directory handle)', () => {
     expect(afterEject['AGENTS.md']).not.toContain('docs/sloth-specs.json');
     expect(afterEject['docs/scripts.md']).toContain('SCR-01');
     expect(afterEject['docs/pages/DOC-01-keyboard-shortcuts.md']).toContain('Keyboard Shortcuts');
+  });
+
+  it('protects hand-written docs from overwrite, discovers branded docs/sloth-specs, and supports true removal eject', async () => {
+    const repo = createMemoryDirHandle('inflight-repo');
+    repo.seedTextFile('AGENTS.md', '# Existing Repo Rules\n- Keep this forever.\n');
+    repo.seedTextFile('docs/architecture.md', '# Hand-Written Architecture\nDo NOT overwrite me.\n');
+    repo.seedTextFile('docs/features/custom-notes.md', '# My Custom Feature Notes\n');
+
+    const sample = createSampleProject();
+    // Syncing into default 'docs/' must protect unmarked hand-written docs/architecture.md
+    const guarded = await syncProjectToFolder(repo, sample);
+    expect(guarded.protectedPaths).toContain('docs/architecture.md');
+    const afterGuarded = repo.dumpTextFiles();
+    expect(afterGuarded['docs/architecture.md']).toContain('Do NOT overwrite me.');
+    expect(afterGuarded['docs/features/custom-notes.md']).toContain('My Custom Feature Notes');
+
+    // Full removal eject removes ONLY marker-tagged generated docs and our AGENTS.md block
+    const removedRes = await ejectSlothSpecsFromFolder(repo, sample, 'remove');
+    expect(removedRes.strategy).toBe('remove');
+    expect(removedRes.removedGeneratedCount).toBeGreaterThan(10);
+    expect(removedRes.updatedAgentsMd).toBe(true);
+    expect(removedRes.removedAgentsMd).toBe(false);
+    const afterRemove = repo.dumpTextFiles();
+    expect(afterRemove['AGENTS.md']).toContain('# Existing Repo Rules');
+    expect(afterRemove['AGENTS.md']).not.toContain(SLOTH_SPECS_START);
+    expect(afterRemove['docs/architecture.md']).toContain('Do NOT overwrite me.');
+    expect(afterRemove['docs/features/custom-notes.md']).toContain('My Custom Feature Notes');
+    expect(afterRemove['docs/data-model.md']).toBeUndefined();
+    expect(afterRemove[CANONICAL_SPEC_PATH]).toBeUndefined();
+
+    // Branded docs/sloth-specs folder isolates cleanly and auto-discovers on reload
+    const branded = { ...sample, docsDir: 'docs/sloth-specs' };
+    await syncProjectToFolder(repo, branded);
+    const reloaded = await readProjectFromFolder(repo);
+    expect(reloaded.ok).toBe(true);
+    if (reloaded.ok && reloaded.exists) {
+      expect(reloaded.path).toBe('docs/sloth-specs/sloth-specs.json');
+      expect(reloaded.project.docsDir).toBe('docs/sloth-specs');
+    }
+    expect(repo.dumpTextFiles()['docs/architecture.md']).toContain('Do NOT overwrite me.');
   });
 
   it('re-hydrates externalized SVG and binary PNG assets from docs/assets/ without reload loops', async () => {
@@ -242,7 +283,7 @@ describe('Folder sync engine & Eject (in-memory directory handle)', () => {
     expect(wqSecond.updatedGitignore).toBe(false);
 
     // Eject removes .sloth-specs/work-queue.json
-    const ejectRes = await ejectSlothSpecsFromFolder(repo, sample);
+    const ejectRes = await ejectSlothSpecsFromFolder(repo, sample, 'detach');
     expect(ejectRes.removedWorkQueue).toBe(true);
     expect(repo.dumpTextFiles()[LOCAL_WORK_QUEUE_PATH]).toBeUndefined();
   });

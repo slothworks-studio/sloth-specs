@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { FolderOpen, FolderSync, Plus, Sparkles, Upload } from 'lucide-react';
+import { FolderGit2, FolderOpen, FolderSync, Plus, Sparkles, Upload } from 'lucide-react';
+import { AdoptRepoModal } from '../components/common/AdoptRepoModal';
 import { useProjectStore } from '../store/ProjectStoreContext';
 import {
   importProjectJsonFile,
@@ -18,6 +19,7 @@ export const EmptyProjectsView: React.FC = () => {
     pushToast,
   } = useProjectStore();
   const [name, setName] = useState('');
+  const [adoptOpen, setAdoptOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const hasFsAccess = supportsFileSystemAccess();
   const hasDirAccess = supportsDirectoryAccess();
@@ -131,8 +133,24 @@ export const EmptyProjectsView: React.FC = () => {
               Open Repo Folder
             </button>
           )}
+
+          <button
+            type="button"
+            data-testid="adopt-repo-btn"
+            onClick={() => setAdoptOpen(true)}
+            className="qs-btn border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
+          >
+            <FolderGit2 className="w-4 h-4" />
+            Adopt Existing Repo
+          </button>
         </div>
       </div>
+      <AdoptRepoModal
+        open={adoptOpen}
+        defaultProjectName={name}
+        onClose={() => setAdoptOpen(false)}
+        onCopySuccess={() => pushToast('Copied Adopt Existing Repo prompt to clipboard', 'success')}
+      />
     </div>
   );
 };

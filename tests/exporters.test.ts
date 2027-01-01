@@ -4,7 +4,9 @@ import {
   buildWikiZipUint8Array,
   generateSingleFileMarkdown,
   generateWikiFiles,
+  SLOTH_SPECS_GENERATED_MARKER,
   SLOTH_SPECS_START,
+  stripManagedAgentsMd,
 } from '../src/engine/exporters';
 import { createSampleProject } from '../src/model/sampleProject';
 
@@ -67,8 +69,8 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
       schemaVersion: number;
       designSystem?: { assets: Array<Record<string, unknown>> };
     };
-    expect(canonical.$schema).toBe('https://specs.slothworks.studio/schema/v4.json');
-    expect(canonical.schemaVersion).toBe(4);
+    expect(canonical.$schema).toBe('https://specs.slothworks.studio/schema/v5.json');
+    expect(canonical.schemaVersion).toBe(5);
     expect(canonical.designSystem?.assets[0].assetPath).toBe('docs/assets/AST-01-calculator-layout-mockup.svg');
     expect('dataUrl' in (canonical.designSystem?.assets[0] ?? {})).toBe(false);
 
@@ -89,6 +91,7 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
     expect(dataModel).toContain('```mermaid\nerDiagram');
 
     const arch = await loaded.file('docs/architecture.md')!.async('string');
+    expect(arch.startsWith(`${SLOTH_SPECS_GENERATED_MARKER}\n`)).toBe(true);
     expect(arch).toContain('```mermaid\nflowchart LR');
     expect(arch).toContain('Does NOT Own');
     expect(arch).toContain('./terminology.md');
@@ -113,7 +116,38 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
 
     const svg1 = await loaded.file('docs/wireframes/SHL-01-calculator-window.svg')!.async('string');
     expect(svg1.startsWith('<svg')).toBe(true);
+    expect(svg1).toContain(SLOTH_SPECS_GENERATED_MARKER);
     expect(svg1.endsWith('</svg>')).toBe(true);
+  });
+
+  it('supports branded docsDir prefixing and strips standalone markers cleanly', async () => {
+    const sample = { ...createSampleProject(), docsDir: 'docs/sloth-specs' };
+    const files = generateWikiFiles(sample);
+    expect(files.some((f) => f.path === 'docs/sloth-specs/sloth-specs.json')).toBe(true);
+    expect(files.some((f) => f.path === 'docs/sloth-specs/architecture.md')).toBe(true);
+    expect(files.some((f) => f.path === 'docs/sloth-specs/assets/AST-01-calculator-layout-mockup.svg')).toBe(true);
+    const agents = files.find((f) => f.path === 'AGENTS.md')!.content;
+    expect(agents).toContain('docs/sloth-specs/sloth-specs.json');
+    expect(agents).toContain('docs/sloth-specs/features/');
+    const canonical = JSON.parse(files.find((f) => f.path === 'docs/sloth-specs/sloth-specs.json')!.content);
+    expect(canonical.docsDir).toBe('docs/sloth-specs');
+    expect(canonical.designSystem.assets[0].assetPath).toBe('docs/sloth-specs/assets/AST-01-calculator-layout-mockup.svg');
+
+    // stripManagedAgentsMd keeps user rules and marks empty files removable
+    const strippedKeep = stripManagedAgentsMd(`# Team Rules\n- Keep me.\n\n${agents}\n## Footer\n- Also keep.\n`);
+    expect(strippedKeep.stripped).toBe(true);
+    expect(strippedKeep.removedEntireFile).toBe(false);
+    expect(strippedKeep.content).toContain('# Team Rules');
+    expect(strippedKeep.content).toContain('## Footer');
+    expect(strippedKeep.content).not.toContain(SLOTH_SPECS_START);
+
+    const strippedEmpty = stripManagedAgentsMd(agents);
+    expect(strippedEmpty.removedEntireFile).toBe(true);
+    expect(strippedEmpty.content).toBe('');
+
+    const untouched = stripManagedAgentsMd('# Custom Only\n- No markers here.\n');
+    expect(untouched.stripped).toBe(false);
+    expect(untouched.removedEntireFile).toBe(false);
   });
 
   it('produces standalone ejected ZIP omitting docs/sloth-specs.json and sloth-specs markers', async () => {
@@ -123,12 +157,15 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
     expect(loaded.file('docs/sloth-specs.json')).toBeNull();
     const agents = await loaded.file('AGENTS.md')!.async('string');
     expect(agents).not.toContain(SLOTH_SPECS_START);
+    expect(agents).not.toContain(SLOTH_SPECS_GENERATED_MARKER);
     expect(agents).not.toContain('docs/sloth-specs.json');
     expect(agents).not.toContain('Working with Sloth Specs');
     expect(agents).not.toContain('Canonical JSON Edit Checklist');
     expect(agents).not.toContain('.sloth-specs/work-queue.json');
     expect(agents).toContain('docs/scripts.md');
     expect(agents).toContain('docs/pages/DOC-01-keyboard-shortcuts.md');
+    const arch = await loaded.file('docs/architecture.md')!.async('string');
+    expect(arch).not.toContain(SLOTH_SPECS_GENERATED_MARKER);
   });
 
   it('renders checked checkboxes for done requirements and deferred notes in FEAT-XX.md', () => {

@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  assetPathForDocsDir,
   createDefaultTypeRef,
   formatFunctionSignature,
   formatTypeRef,
   nextId,
   nextReqId,
+  normalizeDocsDir,
   normalizeProject,
   sanitizeFnName,
   slugify,
+  specPathForDocsDir,
   validateProjectJson,
 } from '../src/model/ids';
 import { buildTraceabilityIndex } from '../src/engine/traceability';
@@ -45,6 +48,14 @@ describe('Stable ID generator & helpers', () => {
     expect(slugify('FieldNote Sensor Hub!')).toBe('fieldnote-sensor-hub');
     expect(sanitizeFnName('read sample (v2)')).toBe('read_sample_v2');
     expect(sanitizeFnName('123test')).toBe('fn_123test');
+  });
+
+  it('normalizes repo-relative docsDir paths safely against traversal', () => {
+    expect(normalizeDocsDir()).toBe('docs');
+    expect(normalizeDocsDir('  /docs//sloth-specs/  ')).toBe('docs/sloth-specs');
+    expect(normalizeDocsDir('docs\\..\\sloth-specs/.')).toBe('docs/sloth-specs');
+    expect(specPathForDocsDir('docs/sloth-specs')).toBe('docs/sloth-specs/sloth-specs.json');
+    expect(assetPathForDocsDir('AST-01-a.svg', 'docs/sloth-specs')).toBe('docs/sloth-specs/assets/AST-01-a.svg');
   });
 });
 
@@ -88,7 +99,7 @@ describe('TypeRef formatting & serialization', () => {
 
     // $schema annotation is stripped cleanly without flagging a migration
     const withSchemaKey = validateProjectJson({
-      $schema: 'https://specs.slothworks.studio/schema/v4.json',
+      $schema: 'https://specs.slothworks.studio/schema/v5.json',
       ...JSON.parse(JSON.stringify(sample)),
     });
     expect(withSchemaKey.ok).toBe(true);
@@ -132,7 +143,7 @@ describe('TypeRef formatting & serialization', () => {
     if (res.ok) {
       expect(res.migrated).toBe(true);
       expect(res.fromVersion).toBe(1);
-      expect(res.project.schemaVersion).toBe(4);
+      expect(res.project.schemaVersion).toBe(5);
       expect(res.project.pages).toEqual([]);
       expect(res.project.scripts).toEqual([]);
       expect(res.project.overview.stack).toBeUndefined();
@@ -162,11 +173,11 @@ describe('TypeRef formatting & serialization', () => {
       expect(res.project.counters.STK).toBe(4);
       expect(res.project.counters.CCC).toBe(3);
 
-      // Re-running migration on already-v4 project is a clean no-op
+      // Re-running migration on already-v5 project is a clean no-op
       const secondPass = migrateProject(res.project);
       expect(secondPass.migrated).toBe(false);
-      expect(secondPass.fromVersion).toBe(4);
-      expect(secondPass.toVersion).toBe(4);
+      expect(secondPass.fromVersion).toBe(5);
+      expect(secondPass.toVersion).toBe(5);
     }
   });
 

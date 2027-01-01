@@ -17,7 +17,7 @@ export function buildSlothSpecsJsonSchema(baseUrl = DEFAULT_SPEC_APP_URL): Recor
     $id: `${cleanBase}/schema/v${CURRENT_SCHEMA_VERSION}.json`,
     title: 'SlothSpecsProject',
     description:
-      'Canonical JSON schema for docs/sloth-specs.json (Sloth Specs v4). Externalized assets store relative paths via assetPath while dataUrl stays optional.',
+      'Canonical JSON schema for <docsDir>/sloth-specs.json (Sloth Specs v5). Externalized assets store relative paths via assetPath while dataUrl stays optional.',
     type: 'object',
     required: [
       'schemaVersion',
@@ -43,6 +43,11 @@ export function buildSlothSpecsJsonSchema(baseUrl = DEFAULT_SPEC_APP_URL): Recor
       slug: { type: 'string', minLength: 1 },
       updatedAt: { type: 'string', format: 'date-time' },
       specAppUrl: { type: 'string' },
+      docsDir: {
+        type: 'string',
+        description:
+          'Optional relative directory inside the repository holding generated Sloth Specs docs (e.g. "docs" or "docs/sloth-specs").',
+      },
       counters: {
         type: 'object',
         description:

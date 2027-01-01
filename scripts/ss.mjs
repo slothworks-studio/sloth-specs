@@ -83,6 +83,7 @@ function verifyPwa() {
     'pwa-192x192.png',
     'pwa-512x512.png',
     'schema/v4.json',
+    'schema/v5.json',
     'schema/work-queue-v1.json',
   ];
   for (const rel of required) {
@@ -124,11 +125,11 @@ function generateSchema() {
   if (!fs.existsSync(cliPath)) {
     buildCli();
   }
-  const schemaOut = path.join(ROOT, 'public', 'schema', 'v4.json');
+  const schemaOut = path.join(ROOT, 'public', 'schema', 'v5.json');
   const wqOut = path.join(ROOT, 'public', 'schema', 'work-queue-v1.json');
   run(process.execPath, [cliPath, 'schema', '--out', schemaOut]);
   run(process.execPath, [cliPath, 'schema', '--work-queue', '--out', wqOut]);
-  console.log(`OK: Generated public/schema/v4.json & public/schema/work-queue-v1.json`);
+  console.log(`OK: Generated public/schema/v5.json & public/schema/work-queue-v1.json`);
 }
 
 function verifyCli() {
@@ -138,7 +139,7 @@ function verifyCli() {
     process.exit(1);
   }
   const ver = spawnSync(process.execPath, [cliPath, '--version'], { cwd: ROOT, encoding: 'utf8' });
-  if (ver.status !== 0 || !ver.stdout.includes('schema v4')) {
+  if (ver.status !== 0 || !ver.stdout.includes('schema v5')) {
     console.error(`FAIL: CLI --version failed: ${ver.stdout} ${ver.stderr}`);
     process.exit(1);
   }

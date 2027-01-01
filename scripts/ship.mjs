@@ -151,16 +151,18 @@ async function runSmokeChecks() {
   if (!swCache.includes('max-age=0')) throw new Error(`Expected max-age=0 on /sw.js, got "${swCache}"`);
   console.log(`  OK: ${SITE_URL}/sw.js -> 200 (${swCache})`);
 
-  // 5) Hosted JSON Schema
-  const schemaRes = await fetch(`${SITE_URL}/schema/v4.json`);
-  const schemaCache = schemaRes.headers.get('cache-control') ?? '';
-  if (schemaRes.status !== 200) throw new Error(`Expected 200 for /schema/v4.json, got ${schemaRes.status}`);
-  if (!schemaCache.includes('max-age=0')) throw new Error(`Expected max-age=0 on schema, got "${schemaCache}"`);
-  const schemaJson = await schemaRes.json();
-  if (schemaJson.title !== 'SlothSpecsProject') {
-    throw new Error(`Schema title mismatch: ${schemaJson.title}`);
+  // 5) Hosted JSON Schemas (keep v4.json backwards-compatible alongside v5.json)
+  for (const schemaPath of ['/schema/v5.json', '/schema/v4.json']) {
+    const schemaRes = await fetch(`${SITE_URL}${schemaPath}`);
+    const schemaCache = schemaRes.headers.get('cache-control') ?? '';
+    if (schemaRes.status !== 200) throw new Error(`Expected 200 for ${schemaPath}, got ${schemaRes.status}`);
+    if (!schemaCache.includes('max-age=0')) throw new Error(`Expected max-age=0 on ${schemaPath}, got "${schemaCache}"`);
+    const schemaJson = await schemaRes.json();
+    if (schemaJson.title !== 'SlothSpecsProject') {
+      throw new Error(`Schema title mismatch on ${schemaPath}: ${schemaJson.title}`);
+    }
+    console.log(`  OK: ${SITE_URL}${schemaPath} -> 200 (${schemaJson.title})`);
   }
-  console.log(`  OK: ${SITE_URL}/schema/v4.json -> 200 (${schemaJson.title})`);
 
   // 6) Single-file download + exact byte size match (with brief retry for edge propagation)
   const localDownload = path.join(ROOT, 'dist', 'downloads', 'sloth-specs.html');

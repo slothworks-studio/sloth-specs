@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assetExportFilename } from '../engine/designSystem';
 import { buildTraceabilityIndex } from '../engine/traceability';
-import { validateProjectJson } from '../model/ids';
+import { assetPathForDocsDir, validateProjectJson } from '../model/ids';
 import { buildSlothSpecsJsonSchema, buildWorkQueueJsonSchema } from '../model/jsonSchema';
 import { syncAllCounters } from '../model/migrations';
 import type { AuditIssue } from '../engine/traceabilityTypes';
@@ -11,6 +11,7 @@ import {
   LOCAL_WORK_QUEUE_PATH,
   readProjectFromFolder,
   readWorkQueueFromFolder,
+  SPEC_SEARCH_PATHS,
   syncProjectToFolder,
 } from '../store/folderSync';
 import { createNodeDirHandle } from './nodeDirHandle';
@@ -51,6 +52,7 @@ export interface SyncCommandResult {
   removedCount: number;
   writtenPaths: string[];
   removedPaths: string[];
+  protectedPaths: string[];
   auditErrors: AuditIssue[];
   auditWarnings: AuditIssue[];
 }
@@ -61,16 +63,31 @@ function locateSpecFile(targetPath: string): { rootDir: string; specFile: string
   const stat = fs.statSync(abs);
   if (stat.isFile()) {
     const dir = path.dirname(abs);
-    const rootDir = path.basename(dir) === 'docs' ? path.dirname(dir) : dir;
+    let rootDir = dir;
+    if (path.basename(dir) === 'sloth-specs' && path.basename(path.dirname(dir)) === 'docs') {
+      rootDir = path.dirname(path.dirname(dir));
+    } else if (path.basename(dir) === 'docs') {
+      rootDir = path.dirname(dir);
+    }
     return { rootDir, specFile: abs };
   }
-  const canonical = path.join(abs, CANONICAL_SPEC_PATH);
-  if (fs.existsSync(canonical)) {
-    return { rootDir: abs, specFile: canonical };
+  const candidates: string[] = [...SPEC_SEARCH_PATHS];
+  const agentsPath = path.join(abs, 'AGENTS.md');
+  if (fs.existsSync(agentsPath)) {
+    const agentsText = fs.readFileSync(agentsPath, 'utf8');
+    const m = /`([^`\n]+\/sloth-specs\.json)`/.exec(agentsText);
+    if (m) {
+      const cleaned = m[1].replace(/\\/g, '/').trim().replace(/^\/+/, '');
+      if (cleaned && !cleaned.includes('..') && !candidates.includes(cleaned)) {
+        candidates.unshift(cleaned);
+      }
+    }
   }
-  const fallback = path.join(abs, 'sloth-specs.json');
-  if (fs.existsSync(fallback)) {
-    return { rootDir: abs, specFile: fallback };
+  for (const rel of candidates) {
+    const full = path.join(abs, rel);
+    if (fs.existsSync(full)) {
+      return { rootDir: abs, specFile: full };
+    }
   }
   return null;
 }
@@ -147,7 +164,9 @@ export async function runValidateCommand(
   const missingAssets: string[] = [];
   for (const asset of validated.project.designSystem?.assets ?? []) {
     if (asset.dataUrl) continue;
-    const relPath = asset.assetPath?.trim() || `docs/assets/${assetExportFilename(asset)}`;
+    const relPath =
+      asset.assetPath?.trim() ||
+      assetPathForDocsDir(assetExportFilename(asset), validated.project.docsDir);
     const fullAssetPath = path.join(located.rootDir, relPath);
     if (!fs.existsSync(fullAssetPath)) {
       missingAssets.push(`${asset.id} (${relPath})`);
@@ -208,6 +227,7 @@ export async function runSyncCommand(
       removedCount: 0,
       writtenPaths: [],
       removedPaths: [],
+      protectedPaths: [],
       auditErrors: [],
       auditWarnings: [],
     };
@@ -219,12 +239,13 @@ export async function runSyncCommand(
       rootDir,
       specPath: path.join(rootDir, CANONICAL_SPEC_PATH),
       dryRun,
-      error: `Could not find ${CANONICAL_SPEC_PATH} or sloth-specs.json in "${rootDir}".`,
+      error: `Could not find docs/sloth-specs/sloth-specs.json, docs/sloth-specs.json, or sloth-specs.json in "${rootDir}".`,
       writtenCount: 0,
       skippedCount: 0,
       removedCount: 0,
       writtenPaths: [],
       removedPaths: [],
+      protectedPaths: [],
       auditErrors: [],
       auditWarnings: [],
     };
@@ -236,7 +257,8 @@ export async function runSyncCommand(
 
   const syncRes = await syncProjectToFolder(dirHandle, readRes.project, { dryRun });
   const hasFailures =
-    auditErrors.length > 0 || (opts.strict === true && auditWarnings.length > 0);
+    auditErrors.length > 0 ||
+    (opts.strict === true && (auditWarnings.length > 0 || syncRes.protectedPaths.length > 0));
 
   return {
     ok: !hasFailures,
@@ -249,6 +271,7 @@ export async function runSyncCommand(
     removedCount: syncRes.removedCount,
     writtenPaths: syncRes.writtenPaths,
     removedPaths: syncRes.removedPaths,
+    protectedPaths: syncRes.protectedPaths,
     auditErrors,
     auditWarnings,
   };
@@ -314,6 +337,9 @@ export function formatSyncReport(res: SyncCommandResult): string {
   }
   for (const p of res.removedPaths) {
     lines.push(`  prune: ${p}`);
+  }
+  for (const p of res.protectedPaths) {
+    lines.push(`PROTECTED (not overwritten): ${p}`);
   }
   for (const issue of res.auditErrors) {
     lines.push(`AUDIT ERROR [${issue.rule}] ${issue.entityId}: ${issue.message}`);

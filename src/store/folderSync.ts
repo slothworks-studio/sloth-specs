@@ -1,20 +1,69 @@
 import type { SlothSpecsProject, WorkItem } from '../model/types';
-import { validateProjectJson } from '../model/ids';
+import {
+  assetPathForDocsDir,
+  normalizeDocsDir,
+  specPathForDocsDir,
+  validateProjectJson,
+} from '../model/ids';
 import { normalizeWorkQueueRecord } from '../model/workQueue';
 import { normalizeSpecAppUrl } from '../model/deepLinks';
 import {
   ejectAgentsMdContent,
   generateWikiFiles,
   mergeManagedAgentsMd,
+  SLOTH_SPECS_GENERATED_MARKER,
+  stripManagedAgentsMd,
   type WikiExportOptions,
 } from '../engine/exporters';
 import { assetExportFilename, bytesToDataUrl, dataUrlToBytes } from '../engine/designSystem';
 
 export const CANONICAL_SPEC_PATH = 'docs/sloth-specs.json';
+export const SPEC_SEARCH_PATHS = [
+  'docs/sloth-specs/sloth-specs.json',
+  'docs/sloth-specs.json',
+  'sloth-specs.json',
+] as const;
 const FALLBACK_SPEC_PATH = 'sloth-specs.json';
 export const LOCAL_WORK_QUEUE_DIR = '.sloth-specs';
 export const LOCAL_WORK_QUEUE_PATH = '.sloth-specs/work-queue.json';
-const MANAGED_CLEANUP_DIRS = ['docs/features', 'docs/pages', 'docs/wireframes'] as const;
+const MANAGED_SUBDIRS = ['features', 'pages', 'wireframes'] as const;
+
+export type EjectStrategy = 'detach' | 'remove';
+
+export function isSafeToOverwriteGenerated(
+  existingText: string,
+  fileKind: 'markdown' | 'svg',
+  projectName: string,
+  relPath: string,
+): boolean {
+  if (existingText.includes(SLOTH_SPECS_GENERATED_MARKER)) return true;
+  if (fileKind === 'svg') {
+    return (
+      existingText.includes('Generated deterministically by sloth-specs') ||
+      (existingText.includes('<svg') && existingText.includes('qs-arrow'))
+    );
+  }
+  // Legacy upgrade grace for unmarked v1–v4 Sloth Specs markdown exports
+  const trimmed = existingText.trimStart();
+  if (projectName && trimmed.startsWith(`# ${projectName} — `)) return true;
+  if (relPath.includes('/features/') && /^# FEAT-\d+:/m.test(trimmed) && trimmed.includes('## Acceptance Criteria')) {
+    return true;
+  }
+  if (relPath.includes('/pages/') && /^# DOC-\d+:/m.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+async function discoverSpecPathHintFromAgentsMd(dirHandle: DirHandleLike): Promise<string | null> {
+  const agents = await readTextFile(dirHandle, 'AGENTS.md');
+  if (!agents) return null;
+  const match = /`([^`\n]+\/sloth-specs\.json)`/.exec(agents.text);
+  if (!match) return null;
+  const candidate = match[1].replace(/\\/g, '/').trim().replace(/^\/+/, '');
+  if (!candidate || candidate.includes('..')) return null;
+  return candidate;
+}
 
 export interface WritableStreamLike {
   write: (data: string | Uint8Array | ArrayBuffer | Blob) => Promise<void>;
@@ -236,13 +285,20 @@ export type ReadFolderResult =
 
 export async function readProjectFromFolder(dirHandle: DirHandleLike): Promise<ReadFolderResult> {
   try {
-    let path = CANONICAL_SPEC_PATH;
-    let found = await readTextFile(dirHandle, CANONICAL_SPEC_PATH);
-    if (!found) {
-      const fallback = await readTextFile(dirHandle, FALLBACK_SPEC_PATH);
-      if (fallback) {
-        path = FALLBACK_SPEC_PATH;
-        found = fallback;
+    const candidates: string[] = [...SPEC_SEARCH_PATHS];
+    const hint = await discoverSpecPathHintFromAgentsMd(dirHandle);
+    if (hint && !candidates.includes(hint)) {
+      candidates.unshift(hint);
+    }
+
+    let foundPath: string = CANONICAL_SPEC_PATH;
+    let found: { text: string; lastModified: number } | null = null;
+    for (const candidate of candidates) {
+      const res = await readTextFile(dirHandle, candidate);
+      if (res) {
+        foundPath = candidate;
+        found = res;
+        break;
       }
     }
     if (!found) {
@@ -251,16 +307,27 @@ export async function readProjectFromFolder(dirHandle: DirHandleLike): Promise<R
     const parsed = JSON.parse(found.text) as unknown;
     const validated = validateProjectJson(parsed);
     if (!validated.ok) {
-      return { ok: false, error: `${path}: ${validated.error}` };
+      return { ok: false, error: `${foundPath}: ${validated.error}` };
     }
 
-    // Re-hydrate externalized asset payloads from docs/assets/* when dataUrl is omitted
-    let hydratedProject = validated.project;
+    // Infer docsDir from discovered non-default canonical path when not explicitly set inside JSON
+    const inferredDocsDir =
+      foundPath !== CANONICAL_SPEC_PATH && foundPath.includes('/')
+        ? normalizeDocsDir(foundPath.slice(0, foundPath.lastIndexOf('/')))
+        : undefined;
+    const effectiveDocsDir = validated.project.docsDir ?? inferredDocsDir;
+
+    // Re-hydrate externalized asset payloads from <docsDir>/assets/* when dataUrl is omitted
+    let hydratedProject: SlothSpecsProject = effectiveDocsDir
+      ? { ...validated.project, docsDir: effectiveDocsDir }
+      : validated.project;
     if (hydratedProject.designSystem && hydratedProject.designSystem.assets.length > 0) {
       const nextAssets = await Promise.all(
         hydratedProject.designSystem.assets.map(async (asset) => {
           if (asset.dataUrl) return asset;
-          const relPath = asset.assetPath?.trim() || `docs/assets/${assetExportFilename(asset)}`;
+          const relPath =
+            asset.assetPath?.trim() ||
+            assetPathForDocsDir(assetExportFilename(asset), effectiveDocsDir);
           const bytes = await readBinaryFile(dirHandle, relPath);
           if (!bytes || bytes.byteLength === 0) return asset;
           return {
@@ -283,7 +350,7 @@ export async function readProjectFromFolder(dirHandle: DirHandleLike): Promise<R
     return {
       ok: true,
       exists: true,
-      path,
+      path: foundPath,
       project: hydratedProject,
       rawText: found.text,
       lastModified: found.lastModified,
@@ -308,6 +375,7 @@ export interface SyncFolderResult {
   removedCount: number;
   writtenPaths: string[];
   removedPaths: string[];
+  protectedPaths: string[];
   jsonText: string;
   lastModified: number;
 }
@@ -318,7 +386,9 @@ export async function syncProjectToFolder(
   options?: SyncFolderOptions,
 ): Promise<SyncFolderResult> {
   const dryRun = options?.dryRun === true;
-  const wikiFiles = generateWikiFiles(project, options);
+  const docsDir = normalizeDocsDir(options?.docsDir ?? project.docsDir);
+  const canonicalSpecPath = specPathForDocsDir(docsDir);
+  const wikiFiles = generateWikiFiles(project, { ...options, docsDir });
   const expectedPaths = new Set(wikiFiles.map((f) => f.path));
 
   let writtenCount = 0;
@@ -326,6 +396,7 @@ export async function syncProjectToFolder(
   let removedCount = 0;
   const writtenPaths: string[] = [];
   const removedPaths: string[] = [];
+  const protectedPaths: string[] = [];
   let jsonText = '';
   let lastModified = Date.now();
 
@@ -374,15 +445,28 @@ export async function syncProjectToFolder(
       continue;
     }
 
+    const existing = await readTextFile(dirHandle, file.path);
+    const isManagedTextDoc =
+      (file.kind === 'markdown' || file.kind === 'svg') &&
+      !file.path.includes('/assets/');
+    if (
+      existing &&
+      isManagedTextDoc &&
+      !isSafeToOverwriteGenerated(existing.text, file.kind as 'markdown' | 'svg', project.name, file.path)
+    ) {
+      protectedPaths.push(file.path);
+      skippedCount += 1;
+      continue;
+    }
+
     if (dryRun) {
-      const existing = await readTextFile(dirHandle, file.path);
       if (!existing || existing.text !== file.content) {
         writtenCount += 1;
         writtenPaths.push(file.path);
       } else {
         skippedCount += 1;
       }
-      if (file.path === CANONICAL_SPEC_PATH) {
+      if (file.path === canonicalSpecPath) {
         jsonText = file.content;
         lastModified = existing?.lastModified ?? Date.now();
       }
@@ -397,21 +481,34 @@ export async function syncProjectToFolder(
       skippedCount += 1;
     }
 
-    if (file.path === CANONICAL_SPEC_PATH) {
+    if (file.path === canonicalSpecPath) {
       jsonText = file.content;
       lastModified = res.lastModified;
     }
   }
 
   // Clean up stale renamed generated files inside managed output subdirectories
-  for (const dirPath of MANAGED_CLEANUP_DIRS) {
+  // (NEVER deletes unmarked user-authored files)
+  for (const sub of MANAGED_SUBDIRS) {
+    const dirPath = `${docsDir}/${sub}`;
     const dir = await resolveDir(dirHandle, dirPath.split('/'), false);
     if (!dir || typeof dir.entries !== 'function') continue;
     const toRemove: string[] = [];
     for await (const [name, entry] of dir.entries()) {
       if (entry.kind !== 'file') continue;
+      if (!name.endsWith('.md') && !name.endsWith('.svg')) continue;
       const fullPath = `${dirPath}/${name}`;
-      if (!expectedPaths.has(fullPath) && (name.endsWith('.md') || name.endsWith('.svg'))) {
+      if (expectedPaths.has(fullPath)) continue;
+      const existing = await readTextFile(dirHandle, fullPath);
+      if (
+        existing &&
+        isSafeToOverwriteGenerated(
+          existing.text,
+          name.endsWith('.svg') ? 'svg' : 'markdown',
+          project.name,
+          fullPath,
+        )
+      ) {
         toRemove.push(name);
       }
     }
@@ -430,6 +527,7 @@ export async function syncProjectToFolder(
     removedCount,
     writtenPaths,
     removedPaths,
+    protectedPaths,
     jsonText,
     lastModified,
   };
@@ -565,68 +663,162 @@ export async function syncWorkQueueToFolder(
 }
 
 export interface EjectFolderResult {
+  strategy: EjectStrategy;
   removedJson: boolean;
   removedWorkQueue: boolean;
   updatedAgentsMd: boolean;
+  removedAgentsMd: boolean;
+  removedGeneratedCount: number;
   writtenDocs: number;
+  protectedPaths: string[];
+}
+
+async function isDirEmpty(dir: DirHandleLike): Promise<boolean> {
+  if (typeof dir.entries !== 'function') return false;
+  for await (const _entry of dir.entries()) {
+    void _entry;
+    return false;
+  }
+  return true;
+}
+
+async function removeDirIfEmpty(root: DirHandleLike, relDir: string): Promise<boolean> {
+  const parts = relDir.split('/').filter(Boolean);
+  if (parts.length === 0) return false;
+  const leaf = parts.pop()!;
+  const parent = await resolveDir(root, parts, false);
+  if (!parent) return false;
+  let target: DirHandleLike;
+  try {
+    target = await parent.getDirectoryHandle(leaf, { create: false });
+  } catch (err) {
+    if (isNotFoundError(err)) return false;
+    throw err;
+  }
+  if (!(await isDirEmpty(target))) return false;
+  try {
+    await parent.removeEntry(leaf);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function ejectSlothSpecsFromFolder(
   dirHandle: DirHandleLike,
   project: SlothSpecsProject,
+  strategy: EjectStrategy = 'remove',
 ): Promise<EjectFolderResult> {
-  const standaloneFiles = generateWikiFiles(project, {
-    standalone: true,
-    includeCanonicalJson: false,
-  });
-
+  const docsDir = normalizeDocsDir(project.docsDir);
+  const canonicalSpecPath = specPathForDocsDir(docsDir);
+  const protectedPaths: string[] = [];
   let writtenDocs = 0;
   let updatedAgentsMd = false;
+  let removedAgentsMd = false;
+  let removedGeneratedCount = 0;
 
-  for (const file of standaloneFiles) {
-    if (file.path === 'AGENTS.md') {
-      const existing = await readTextFile(dirHandle, 'AGENTS.md');
-      const ejected = ejectAgentsMdContent(existing?.text, project);
-      const res = await writeTextFileIfChanged(dirHandle, 'AGENTS.md', ejected);
-      updatedAgentsMd = res.wrote;
-      continue;
-    }
-    if (file.kind === 'binary' && file.dataUrl) {
-      const res = await writeBinaryFileIfChanged(dirHandle, file.path, dataUrlToBytes(file.dataUrl));
-      if (res.wrote) writtenDocs += 1;
-      continue;
-    }
-    const res = await writeTextFileIfChanged(dirHandle, file.path, file.content);
-    if (res.wrote) writtenDocs += 1;
-  }
-
-  const removedCanonical = await removeOptionalFile(dirHandle, CANONICAL_SPEC_PATH);
-  const removedFallback = await removeOptionalFile(dirHandle, FALLBACK_SPEC_PATH);
-  const removedWorkQueue = await removeOptionalFile(dirHandle, LOCAL_WORK_QUEUE_PATH);
-  if (removedWorkQueue) {
-    const localDir = await resolveDir(dirHandle, [LOCAL_WORK_QUEUE_DIR], false);
-    if (localDir && typeof localDir.entries === 'function') {
-      let empty = true;
-      for await (const _entry of localDir.entries()) {
-        void _entry;
-        empty = false;
-        break;
+  if (strategy === 'detach') {
+    const standaloneFiles = generateWikiFiles(project, {
+      standalone: true,
+      includeCanonicalJson: false,
+      docsDir,
+    });
+    for (const file of standaloneFiles) {
+      if (file.path === 'AGENTS.md') {
+        const existing = await readTextFile(dirHandle, 'AGENTS.md');
+        const ejected = ejectAgentsMdContent(existing?.text, project, { docsDir });
+        const res = await writeTextFileIfChanged(dirHandle, 'AGENTS.md', ejected);
+        updatedAgentsMd = res.wrote;
+        continue;
       }
-      if (empty) {
-        try {
-          await dirHandle.removeEntry(LOCAL_WORK_QUEUE_DIR);
-        } catch {
-          // Non-fatal
+      if (file.kind === 'binary' && file.dataUrl) {
+        const res = await writeBinaryFileIfChanged(dirHandle, file.path, dataUrlToBytes(file.dataUrl));
+        if (res.wrote) writtenDocs += 1;
+        continue;
+      }
+      const existing = await readTextFile(dirHandle, file.path);
+      const isManagedTextDoc =
+        (file.kind === 'markdown' || file.kind === 'svg') &&
+        !file.path.includes('/assets/');
+      if (
+        existing &&
+        isManagedTextDoc &&
+        !isSafeToOverwriteGenerated(existing.text, file.kind as 'markdown' | 'svg', project.name, file.path)
+      ) {
+        protectedPaths.push(file.path);
+        continue;
+      }
+      const res = await writeTextFileIfChanged(dirHandle, file.path, file.content);
+      if (res.wrote) writtenDocs += 1;
+    }
+  } else {
+    // Full removal: strip only our fenced block from AGENTS.md & delete ONLY marker-tagged generated files
+    const existingAgents = await readTextFile(dirHandle, 'AGENTS.md');
+    if (existingAgents) {
+      const stripped = stripManagedAgentsMd(existingAgents.text);
+      if (stripped.stripped) {
+        if (stripped.removedEntireFile) {
+          await removeOptionalFile(dirHandle, 'AGENTS.md');
+          removedAgentsMd = true;
+        } else {
+          await writeTextFileIfChanged(dirHandle, 'AGENTS.md', stripped.content);
+          updatedAgentsMd = true;
         }
       }
     }
+
+    const dirsToScan = [docsDir, ...MANAGED_SUBDIRS.map((sub) => `${docsDir}/${sub}`)];
+    for (const relDir of dirsToScan) {
+      const dir = await resolveDir(dirHandle, relDir.split('/'), false);
+      if (!dir || typeof dir.entries !== 'function') continue;
+      const toDelete: string[] = [];
+      for await (const [name, entry] of dir.entries()) {
+        if (entry.kind !== 'file') continue;
+        if (!name.endsWith('.md') && !name.endsWith('.svg')) continue;
+        const fullPath = `${relDir}/${name}`;
+        const existing = await readTextFile(dirHandle, fullPath);
+        if (existing && existing.text.includes(SLOTH_SPECS_GENERATED_MARKER)) {
+          toDelete.push(name);
+        }
+      }
+      for (const name of toDelete) {
+        await dir.removeEntry(name);
+        removedGeneratedCount += 1;
+      }
+    }
+  }
+
+  const candidateJsonPaths = Array.from(
+    new Set([canonicalSpecPath, ...SPEC_SEARCH_PATHS, FALLBACK_SPEC_PATH]),
+  );
+  let removedJson = false;
+  for (const jsonPath of candidateJsonPaths) {
+    if (await removeOptionalFile(dirHandle, jsonPath)) {
+      removedJson = true;
+    }
+  }
+
+  const removedWorkQueue = await removeOptionalFile(dirHandle, LOCAL_WORK_QUEUE_PATH);
+  if (removedWorkQueue) {
+    await removeDirIfEmpty(dirHandle, LOCAL_WORK_QUEUE_DIR);
+  }
+
+  if (strategy === 'remove') {
+    for (const sub of MANAGED_SUBDIRS) {
+      await removeDirIfEmpty(dirHandle, `${docsDir}/${sub}`);
+    }
+    await removeDirIfEmpty(dirHandle, docsDir);
   }
 
   return {
-    removedJson: removedCanonical || removedFallback,
+    strategy,
+    removedJson,
     removedWorkQueue,
     updatedAgentsMd,
+    removedAgentsMd,
+    removedGeneratedCount,
     writtenDocs,
+    protectedPaths,
   };
 }
 
