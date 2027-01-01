@@ -1,6 +1,6 @@
 name = "sloth-specs"
 main = "cloudflare/worker.ts"
-compatibility_date = "2026-12-05"
+compatibility_date = "2026-10-01"
 workers_dev = false
 preview_urls = false
 
