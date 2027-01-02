@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bytesToDataUrl,
   computeContrastRatio,
   contrastGrade,
   dataUrlToBytes,
+  decodeHtmlAssetContent,
   generateDesignSystemCss,
+  getAssetExtension,
+  isHtmlAsset,
 } from '../src/engine/designSystem';
 import { createSampleProject } from '../src/model/sampleProject';
 
@@ -46,5 +50,17 @@ describe('Design System utilities', () => {
     expect(pngBytes[1]).toBe(0x50);
     expect(pngBytes[2]).toBe(0x4e);
     expect(pngBytes[3]).toBe(0x47);
+  });
+
+  it('handles HTML Prototype assets (detection, extension, UTF-8 round-trip)', () => {
+    const html = '<!doctype html><html><body><h1>Prototype</h1></body></html>';
+    expect(isHtmlAsset({ mimeType: 'text/html', filename: 'demo.html' })).toBe(true);
+    expect(isHtmlAsset({ mimeType: '', filename: 'demo.htm' })).toBe(true);
+    expect(isHtmlAsset({ mimeType: 'image/svg+xml', filename: 'demo.svg' })).toBe(false);
+    expect(getAssetExtension('text/html', 'demo.html')).toBe('html');
+
+    const dataUrl = bytesToDataUrl(new TextEncoder().encode(html), 'text/html');
+    expect(dataUrl.startsWith('data:text/html;charset=utf-8,')).toBe(true);
+    expect(decodeHtmlAssetContent({ dataUrl })).toBe(html);
   });
 });

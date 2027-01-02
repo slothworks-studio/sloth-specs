@@ -27,6 +27,75 @@ const FALLBACK_SPEC_PATH = 'sloth-specs.json';
 export const LOCAL_WORK_QUEUE_DIR = '.sloth-specs';
 export const LOCAL_WORK_QUEUE_PATH = '.sloth-specs/work-queue.json';
 const MANAGED_SUBDIRS = ['features', 'pages', 'wireframes'] as const;
+const SPLIT_JSON_SUBDIRS: ReadonlyArray<{ subdir: 'features' | 'components' | 'shells'; prefix: string }> = [
+  { subdir: 'features', prefix: 'FEAT-' },
+  { subdir: 'components', prefix: 'CMP-' },
+  { subdir: 'shells', prefix: 'SHL-' },
+];
+
+export function buildSplitBundleFingerprint(entries: Array<{ path: string; text: string }>): string {
+  return [...entries]
+    .sort((a, b) => a.path.localeCompare(b.path))
+    .map((e) => `${e.path}\0${e.text}`)
+    .join('\n---SPLIT---\n');
+}
+
+function numericIdSuffix(id: unknown): number {
+  if (typeof id !== 'string') return Number.POSITIVE_INFINITY;
+  const m = /-(\d+)$/.exec(id);
+  return m ? Number.parseInt(m[1], 10) : Number.POSITIVE_INFINITY;
+}
+
+function sortSplitEntities<T extends Record<string, unknown>>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const ao = typeof a.sortOrder === 'number' && Number.isFinite(a.sortOrder) ? a.sortOrder : Number.POSITIVE_INFINITY;
+    const bo = typeof b.sortOrder === 'number' && Number.isFinite(b.sortOrder) ? b.sortOrder : Number.POSITIVE_INFINITY;
+    if (ao !== bo) return ao - bo;
+    const an = numericIdSuffix(a.id);
+    const bn = numericIdSuffix(b.id);
+    if (an !== bn) return an - bn;
+    return String(a.id ?? '').localeCompare(String(b.id ?? ''));
+  });
+}
+
+async function readSplitEntityDir(
+  dirHandle: DirHandleLike,
+  relDir: string,
+  prefix: string,
+): Promise<{ items: Array<Record<string, unknown>>; entries: Array<{ path: string; text: string }>; maxLastModified: number }> {
+  const dir = await resolveDir(dirHandle, relDir.split('/'), false);
+  if (!dir || typeof dir.entries !== 'function') {
+    return { items: [], entries: [], maxLastModified: 0 };
+  }
+  const items: Array<Record<string, unknown>> = [];
+  const entries: Array<{ path: string; text: string }> = [];
+  let maxLastModified = 0;
+
+  for await (const [name, entry] of dir.entries()) {
+    if (entry.kind !== 'file') continue;
+    if (!name.startsWith(prefix) || !name.endsWith('.json')) continue;
+    const relPath = `${relDir}/${name}`;
+    const fh = entry as FileHandleLike;
+    const file = await fh.getFile();
+    const text = await file.text();
+    const parsed = JSON.parse(text) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(`${relPath}: Expected a JSON object.`);
+    }
+    items.push(parsed as Record<string, unknown>);
+    entries.push({ path: relPath, text });
+    if (file.lastModified > maxLastModified) maxLastModified = file.lastModified;
+  }
+
+  return { items: sortSplitEntities(items), entries, maxLastModified };
+}
+
+function isSplitJsonFilePath(relPath: string, docsDir: string): boolean {
+  return SPLIT_JSON_SUBDIRS.some(
+    ({ subdir, prefix }) =>
+      relPath.startsWith(`${docsDir}/${subdir}/${prefix}`) && relPath.endsWith('.json'),
+  );
+}
 
 export type EjectStrategy = 'detach' | 'remove';
 
@@ -277,6 +346,8 @@ export type ReadFolderResult =
       lastModified: number;
       migrated: boolean;
       fromVersion: number;
+      isSplitLayout: boolean;
+      rawCounters: Record<string, number>;
     }
   | {
       ok: false;
@@ -305,16 +376,65 @@ export async function readProjectFromFolder(dirHandle: DirHandleLike): Promise<R
       return { ok: true, exists: false, path: CANONICAL_SPEC_PATH };
     }
     const parsed = JSON.parse(found.text) as unknown;
-    const validated = validateProjectJson(parsed);
-    if (!validated.ok) {
-      return { ok: false, error: `${foundPath}: ${validated.error}` };
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: `${foundPath}: Expected a JSON object.` };
     }
+    const parsedObj = parsed as Record<string, unknown>;
+    const rawCounters =
+      parsedObj.counters && typeof parsedObj.counters === 'object' && !Array.isArray(parsedObj.counters)
+        ? { ...(parsedObj.counters as Record<string, number>) }
+        : {};
 
     // Infer docsDir from discovered non-default canonical path when not explicitly set inside JSON
     const inferredDocsDir =
       foundPath !== CANONICAL_SPEC_PATH && foundPath.includes('/')
         ? normalizeDocsDir(foundPath.slice(0, foundPath.lastIndexOf('/')))
         : undefined;
+    const baseDocsDir =
+      typeof parsedObj.docsDir === 'string' && parsedObj.docsDir.trim()
+        ? normalizeDocsDir(parsedObj.docsDir)
+        : inferredDocsDir ?? normalizeDocsDir(undefined);
+
+    const isSplitLayout =
+      parsedObj.layout === 'split' ||
+      (!Array.isArray(parsedObj.features) &&
+        !Array.isArray(parsedObj.components) &&
+        !Array.isArray(parsedObj.shells));
+
+    let combinedRaw: Record<string, unknown> = parsedObj;
+    let fingerprintText = found.text;
+    let maxLastModified = found.lastModified;
+
+    if (isSplitLayout) {
+      const featRes = await readSplitEntityDir(dirHandle, `${baseDocsDir}/features`, 'FEAT-');
+      const cmpRes = await readSplitEntityDir(dirHandle, `${baseDocsDir}/components`, 'CMP-');
+      const shlRes = await readSplitEntityDir(dirHandle, `${baseDocsDir}/shells`, 'SHL-');
+      combinedRaw = {
+        ...parsedObj,
+        features: featRes.items.length > 0 || !Array.isArray(parsedObj.features) ? featRes.items : parsedObj.features,
+        components: cmpRes.items.length > 0 || !Array.isArray(parsedObj.components) ? cmpRes.items : parsedObj.components,
+        shells: shlRes.items.length > 0 || !Array.isArray(parsedObj.shells) ? shlRes.items : parsedObj.shells,
+      };
+      const allEntries = [
+        { path: foundPath, text: found.text },
+        ...featRes.entries,
+        ...cmpRes.entries,
+        ...shlRes.entries,
+      ];
+      fingerprintText = buildSplitBundleFingerprint(allEntries);
+      maxLastModified = Math.max(
+        found.lastModified,
+        featRes.maxLastModified,
+        cmpRes.maxLastModified,
+        shlRes.maxLastModified,
+      );
+    }
+
+    const validated = validateProjectJson(combinedRaw);
+    if (!validated.ok) {
+      return { ok: false, error: `${foundPath}: ${validated.error}` };
+    }
+
     const effectiveDocsDir = validated.project.docsDir ?? inferredDocsDir;
 
     // Re-hydrate externalized asset payloads from <docsDir>/assets/* when dataUrl is omitted
@@ -352,10 +472,12 @@ export async function readProjectFromFolder(dirHandle: DirHandleLike): Promise<R
       exists: true,
       path: foundPath,
       project: hydratedProject,
-      rawText: found.text,
-      lastModified: found.lastModified,
+      rawText: fingerprintText,
+      lastModified: maxLastModified,
       migrated: validated.migrated,
       fromVersion: validated.fromVersion,
+      isSplitLayout,
+      rawCounters,
     };
   } catch (err) {
     return {
@@ -397,8 +519,8 @@ export async function syncProjectToFolder(
   const writtenPaths: string[] = [];
   const removedPaths: string[] = [];
   const protectedPaths: string[] = [];
-  let jsonText = '';
-  let lastModified = Date.now();
+  const splitEntries: Array<{ path: string; text: string }> = [];
+  let maxLastModified = 0;
 
   for (const file of wikiFiles) {
     if (file.path === 'AGENTS.md') {
@@ -459,6 +581,10 @@ export async function syncProjectToFolder(
       continue;
     }
 
+    const isSplitPart =
+      file.kind === 'json' &&
+      (file.path === canonicalSpecPath || isSplitJsonFilePath(file.path, docsDir));
+
     if (dryRun) {
       if (!existing || existing.text !== file.content) {
         writtenCount += 1;
@@ -466,9 +592,10 @@ export async function syncProjectToFolder(
       } else {
         skippedCount += 1;
       }
-      if (file.path === canonicalSpecPath) {
-        jsonText = file.content;
-        lastModified = existing?.lastModified ?? Date.now();
+      if (isSplitPart) {
+        splitEntries.push({ path: file.path, text: file.content });
+        const ts = existing?.lastModified ?? Date.now();
+        if (ts > maxLastModified) maxLastModified = ts;
       }
       continue;
     }
@@ -481,11 +608,14 @@ export async function syncProjectToFolder(
       skippedCount += 1;
     }
 
-    if (file.path === canonicalSpecPath) {
-      jsonText = file.content;
-      lastModified = res.lastModified;
+    if (isSplitPart) {
+      splitEntries.push({ path: file.path, text: file.content });
+      if (res.lastModified > maxLastModified) maxLastModified = res.lastModified;
     }
   }
+
+  const jsonText = splitEntries.length > 0 ? buildSplitBundleFingerprint(splitEntries) : '';
+  const lastModified = maxLastModified > 0 ? maxLastModified : Date.now();
 
   // Clean up stale renamed generated files inside managed output subdirectories
   // (NEVER deletes unmarked user-authored files)
@@ -511,6 +641,28 @@ export async function syncProjectToFolder(
       ) {
         toRemove.push(name);
       }
+    }
+    for (const staleName of toRemove) {
+      if (!dryRun) {
+        await dir.removeEntry(staleName);
+      }
+      removedCount += 1;
+      removedPaths.push(`${dirPath}/${staleName}`);
+    }
+  }
+
+  // Clean up stale split JSON files (FEAT-*.json, CMP-*.json, SHL-*.json)
+  for (const { subdir, prefix } of SPLIT_JSON_SUBDIRS) {
+    const dirPath = `${docsDir}/${subdir}`;
+    const dir = await resolveDir(dirHandle, dirPath.split('/'), false);
+    if (!dir || typeof dir.entries !== 'function') continue;
+    const toRemove: string[] = [];
+    for await (const [name, entry] of dir.entries()) {
+      if (entry.kind !== 'file') continue;
+      if (!name.startsWith(prefix) || !name.endsWith('.json')) continue;
+      const fullPath = `${dirPath}/${name}`;
+      if (expectedPaths.has(fullPath)) continue;
+      toRemove.push(name);
     }
     for (const staleName of toRemove) {
       if (!dryRun) {
@@ -798,10 +950,31 @@ export async function ejectSlothSpecsFromFolder(
     }
   }
 
+  // Remove split JSON files (FEAT-*.json, CMP-*.json, SHL-*.json) in both remove and detach modes
+  for (const { subdir, prefix } of SPLIT_JSON_SUBDIRS) {
+    const relDir = `${docsDir}/${subdir}`;
+    const dir = await resolveDir(dirHandle, relDir.split('/'), false);
+    if (!dir || typeof dir.entries !== 'function') continue;
+    const toDelete: string[] = [];
+    for await (const [name, entry] of dir.entries()) {
+      if (entry.kind !== 'file') continue;
+      if (!name.startsWith(prefix) || !name.endsWith('.json')) continue;
+      toDelete.push(name);
+    }
+    for (const name of toDelete) {
+      await dir.removeEntry(name);
+      removedJson = true;
+    }
+  }
+
   const removedWorkQueue = await removeOptionalFile(dirHandle, LOCAL_WORK_QUEUE_PATH);
   if (removedWorkQueue) {
     await removeDirIfEmpty(dirHandle, LOCAL_WORK_QUEUE_DIR);
   }
+
+  // Always prune empty split-only component/shell dirs
+  await removeDirIfEmpty(dirHandle, `${docsDir}/components`);
+  await removeDirIfEmpty(dirHandle, `${docsDir}/shells`);
 
   if (strategy === 'remove') {
     for (const sub of MANAGED_SUBDIRS) {

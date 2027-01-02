@@ -117,9 +117,10 @@ Every item receives a permanent, monotonically increasing ID that never changes 
 ### Features & Requirements
 - **3-pane layout:** Features list (left) · Selected Feature & Requirements list (center) · Requirement Details Inspector (right).
 - **Quick priority cycling:** New features and sub-features default to **Must** priority. Click any feature's **Must** / **Should** / **Nice** pill in the left list to cycle its priority directly (`Must` → `Should` → `Nice` → `Must`), or use the priority dropdown in the feature header.
-- **Requirement status cycling:** Every requirement tracks `status` (`open | done | deferred`). Click the status pill on any requirement row to cycle **`Open` → `Done` → `Deferred`**, or pick directly in the inspector. Marking a requirement **Done** renders `- [x]` automatically in `docs/features/FEAT-XX-*.md`; marking it **Deferred** suppresses unlinked audit warnings for future enhancements. Requirements tagged **`needs-review`** also show a 1-click emerald **Verify** pill that marks them **Done** and removes `needs-review` in one tap.
+- **5-state status & `replacedBy` lifecycle:** Features, requirements, components, and shells share `proposed | open | done | deferred | superseded`. Click a requirement's status pill to cycle **`Proposed` → `Open` → `Done` → `Deferred`**, or pick any status (including **`Superseded`** with required **`Replaced by`** ID links) in the inspector/header. Superseded items appear struck through with clickable replacement links, `Done` renders `- [x]` in Markdown, and `Deferred`/`Superseded` skip unlinked/unmounted/unassigned warnings. Requirements that are `Proposed` or tagged `needs-review` show 1-click **Approve** (`→ open`) and **Verify** (`→ done`) pills.
+- **Feature `kind` (`ui` | `library` | `concept`):** Mark non-screen features as **Library** or **Concept** so they skip missing-UI warnings as long as they are assigned to a Module.
 - **1-level Sub-Features:** Assign an optional `Parent Feature` (or click **Add Sub-Feature**) to nest sub-features one level deep (`↳`).
-- **Tags / Virtual Groups:** Add lightweight tags to requirements, filter with tag chips, or enable **Group by Tag** to organize large requirement sets. Grouped tags also export as `### <Tag>` headings in Markdown.
+- **Tags / Virtual Groups & Global Tag Filter:** Click any tag chip on a requirement row (or the tag filter bar above the left Features list) to filter across all features. Inside a feature, enable **Group by Tag** to organize large requirement sets (also exported as `### <Tag>` headings in Markdown).
 
 ### UI / UX (Shells, Components & Click-Through Preview)
 - **Equal-square grid canvas:** Switch densities between **`SM` (`12×8`)**, **`MD` (`16×10`)**, and **`LG` (`24×15`)**.
@@ -137,21 +138,22 @@ Every item receives a permanent, monotonically increasing ID that never changes 
 - **Palette (`CLR-XX`):** Light and dark hex swatches, semantic roles, usage notes, presets, live WCAG contrast ratios vs. Surface, and backlinks.
 - **Tokens (`TOK-XX`):** Flat custom token list supporting free-form names and preset/custom categories, plus a copyable **CSS Custom Properties** (`:root` + `.dark`) output.
 - **Rules (`RULE-XX`):** Bulleted visual/UX rules with `@ID` mentions, categories, reordering, and backlinks.
-- **Assets (`AST-XX`):** Drag-and-drop upload for SVG, PNG, JPG, WebP, and GIF reference mockups (with optional raster resizing up to 1600px and size warnings over 2 MB). Link assets directly to Shells and Components and inspect them in the full-screen Lightbox.
+- **Assets (`AST-XX`):** Drag-and-drop upload for SVG, PNG, JPG, WebP, GIF mockups, and interactive **`.html` Prototypes** (`kind: "Prototype"`, UTF-8 HTML in `<docsDir>/assets/`), with optional raster resizing up to 1600px and size warnings over 2 MB. Link assets directly to Shells and Components and inspect images or sandboxed interactive HTML Prototypes (`sandbox="allow-scripts"`, plus **Open in New Tab**) in the full-screen Lightbox.
 
 ### Module Map
 - Structured cards for deployable modules (`MOD-XX`) with target platform, explicit **"Does NOT own"** boundaries, owned entity assignments, an Unassigned tray, and `dependsOn` edges with `via` labels.
 - Paired with an interactive **Module Architecture Graph** (`Modules Only`, `Modules + Owned`, `All`).
 
 ### Traceability Health
-Evaluates **7 automated audit rules** continuously:
-1. Broken references (dangling IDs or `@ID` tokens)
+Evaluates **8 automated audit rules** continuously:
+1. Broken references (dangling IDs, `replacedBy` targets, or `@ID` tokens)
 2. Orphan schemas (not referenced anywhere)
-3. Unbacked features & requirements (no linked component, shell, or child backing)
-4. Unmounted components (not default-loaded, navigated to, or embedded in a `slot`)
-5. Unpackaged entities (not owned by any Module)
+3. Unbacked UI features & requirements (skips `deferred`/`superseded` and Module-owned `library`/`concept` features)
+4. Unmounted active components (not default-loaded, navigated to, or embedded in a `slot`)
+5. Unpackaged active entities (not owned by any Module)
 6. Unused roles
 7. Empty modules
+8. Missing replacement (`superseded` feature, requirement, shell, or component with empty `replacedBy`)
 
 Use **Jump to fix** to open the exact item and inspect the filterable Traceability Matrix table.
 
@@ -161,14 +163,14 @@ Generates 100% client-side exports with **interactive rendered Preview mode** by
 - **Deep-Link Base URL:** Customize the base URL (default `https://specs.slothworks.studio`) embedded in `AGENTS.md` deep-link instructions if you self-host.
 - **Optional Repo Folder Sync (Chromium):** Click **Link Repo Folder** in the Top Bar or Export Studio to bind a project directly to a local Git repository folder:
   - Choose **`docs`** (default) or a branded **`docs/sloth-specs`** folder (or any custom relative path) in Export Studio so Sloth Specs stays isolated from pre-existing hand-written repo docs.
-  - Writes canonical `<docsDir>/sloth-specs.json` (with `"$schema": ".../schema/v5.json"` and externalized `assetPath` references — no inline base64 blobs), stamps generated Markdown/SVG files with `<!-- sloth-specs:generated -->` (refusing to overwrite or prune unmarked hand-written files), and merges only inside `<!-- sloth-specs:start --> ... <!-- sloth-specs:end -->` in `AGENTS.md`.
-  - Diff-only writes avoid unnecessary `git diff` churn and auto-detect edits made by local agents (including `docs/sloth-specs/sloth-specs.json` and local gitignored `.sloth-specs/work-queue.json`).
-- **Adopt Existing Repo Prompt:** Available from the empty start screen, Project Switcher menu, and Export Studio. Generates a staged 3-pass prompt (Inventory → Documented Features tagged `needs-review` → optional Pass 3 scanning code for undocumented features) targeting `docs/sloth-specs` by default so you never overwrite existing docs.
-- **Local CLI (`sloth-specs validate` / `sync` / `schema`):** Build with `npm run build:cli` (output `dist-cli/sloth-specs.mjs`) so coding agents can validate `sloth-specs.json`, counters, asset paths, overwrite protection, and the 7-rule Health Audit right in the terminal (`--strict` fails on warnings or protected files, `--dry-run` previews `sync` diffs).
-- **Dual-Mode Eject Sloth Specs:** In folder mode, choose between **Remove completely** (default — strips only the fenced `<!-- sloth-specs:start/end -->` block from `AGENTS.md`, deletes `sloth-specs.json`, `.sloth-specs/work-queue.json`, and ONLY `<!-- sloth-specs:generated -->` files, preserving all non-Sloth-Specs rules and hand-written docs) or **Detach to plain standalone docs** (keeps generated docs/wireframes without Sloth Specs markers or tooling rules).
+  - Writes a **split JSON layout** to avoid multi-agent merge conflicts: manifest `<docsDir>/sloth-specs.json` (with `"layout": "split"`, `"$schema": ".../schema/v6.json"`, and externalized `assetPath` references — no inline base64 blobs) plus `<docsDir>/features/FEAT-XX.json`, `<docsDir>/components/CMP-XX.json`, and `<docsDir>/shells/SHL-XX.json` (sorted keys, 2-space pretty-printed). Legacy single-file `sloth-specs.json` still loads cleanly. Stamps generated Markdown/SVG files with `<!-- sloth-specs:generated -->` (refusing to overwrite or prune unmarked hand-written files) and merges only inside `<!-- sloth-specs:start --> ... <!-- sloth-specs:end -->` in `AGENTS.md`.
+  - Diff-only writes avoid unnecessary `git diff` churn and auto-detect edits made by local agents across all split JSON files (and local gitignored `.sloth-specs/work-queue.json`).
+- **Adopt Existing Repo Prompt:** Available from the empty start screen, Project Switcher menu, and Export Studio. Generates a staged 3-pass prompt (Inventory → Documented Features with `status: "proposed"` → optional Pass 3 scanning code for undocumented features) targeting `docs/sloth-specs` split layout by default so you never overwrite existing docs.
+- **Local CLI (`sloth-specs validate` / `sync` / `schema`):** Build with `npm run build:cli` (output `dist-cli/sloth-specs.mjs`) so coding agents can validate split/single JSON specs, asset paths, overwrite protection, and the 8-rule Health Audit right in the terminal (lagging `counters` in split layout are warnings auto-repaired by `sync`; `--strict` fails on warnings or protected files, `--dry-run` previews `sync` diffs).
+- **Dual-Mode Eject Sloth Specs:** In folder mode, choose between **Remove completely** (default — strips only the fenced `<!-- sloth-specs:start/end -->` block from `AGENTS.md`, deletes `sloth-specs.json`, split `FEAT-*.json`/`CMP-*.json`/`SHL-*.json`, `.sloth-specs/work-queue.json`, and ONLY `<!-- sloth-specs:generated -->` files, preserving all non-Sloth-Specs rules and hand-written docs) or **Detach to plain standalone docs** (keeps generated docs/wireframes without Sloth Specs markers or tooling rules).
 - **Wiki ZIP Bundle (`<slug>-specs.zip`):**
   - `AGENTS.md` (entry point for AI coding agents, fenced with managed markers)
-  - `docs/sloth-specs.json` (canonical editable JSON spec; omitted when ejected)
+  - `docs/sloth-specs.json` (manifest) + `docs/features/FEAT-XX.json`, `docs/components/CMP-XX.json`, `docs/shells/SHL-XX.json` (split canonical JSON; omitted when ejected)
   - `docs/architecture.md`, `terminology.md`, `scripts.md`, `data-model.md`, `resources.md`, `roles.md`, `modules.md`, `ui-ux.md`, `design-system.md`, `traceability.md`
   - `docs/pages/DOC-XX-<slug>.md` (additional catch-all documentation pages)
   - `docs/features/FEAT-XX-<slug>.md` (with parent/sub-feature links and tag subheadings)

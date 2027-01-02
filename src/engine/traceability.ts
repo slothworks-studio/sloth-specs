@@ -280,6 +280,9 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
     if (feat.parentFeatureId) {
       recordEdge(feat.id, 'feature', feat.title, feat.parentFeatureId, 'parentFeature');
     }
+    for (const repId of feat.replacedBy ?? []) {
+      recordEdge(feat.id, 'feature', feat.title, repId, 'replacedBy');
+    }
     for (const roleId of feat.roleIds) {
       recordEdge(feat.id, 'feature', feat.title, roleId, 'roles');
     }
@@ -292,6 +295,9 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
     for (const req of feat.requirements) {
       const reqLabel = `${feat.title} (${req.id})`;
       scanMentions(req.id, 'requirement', reqLabel, req.text, 'text');
+      for (const repId of req.replacedBy ?? []) {
+        recordEdge(req.id, 'requirement', reqLabel, repId, 'replacedBy');
+      }
       for (const schemaId of req.schemaIds) {
         recordEdge(req.id, 'requirement', reqLabel, schemaId, 'schemas');
       }
@@ -310,6 +316,9 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
   // 7. Scan Shells, Areas & NavRules
   for (const shl of project.shells) {
     scanMentions(shl.id, 'shell', shl.title, shl.description, 'description');
+    for (const repId of shl.replacedBy ?? []) {
+      recordEdge(shl.id, 'shell', shl.title, repId, 'replacedBy');
+    }
     for (const roleId of shl.roleIds) {
       recordEdge(shl.id, 'shell', shl.title, roleId, 'roles');
     }
@@ -352,6 +361,9 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
   // 8. Scan Components & Blocks
   for (const cmp of project.components) {
     scanMentions(cmp.id, 'component', cmp.title, cmp.description, 'description');
+    for (const repId of cmp.replacedBy ?? []) {
+      recordEdge(cmp.id, 'component', cmp.title, repId, 'replacedBy');
+    }
     for (const featId of cmp.featureIds) {
       recordEdge(cmp.id, 'component', cmp.title, featId, 'features');
     }
@@ -433,13 +445,25 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
     scanMentions(script.id, 'script', script.name || script.id, script.notes, 'notes');
   }
 
-  // 10. Automated Health Audit (7 rules from docs/spec.md Section 7)
+  // 10. Automated Health Audit (8 rules)
   const audit: AuditIssue[] = [];
   let issueIdx = 0;
   const addIssue = (issue: Omit<AuditIssue, 'id'>) => {
     issueIdx += 1;
     audit.push({ id: `AUD-${issueIdx}`, ...issue });
   };
+
+  const isInactiveStatus = (status?: string) => status === 'deferred' || status === 'superseded';
+  const packagedFeatures = new Set<string>();
+  const packagedShells = new Set<string>();
+  const packagedComponents = new Set<string>();
+  const packagedResources = new Set<string>();
+  for (const mod of project.modules) {
+    for (const id of mod.featureIds) packagedFeatures.add(id);
+    for (const id of mod.shellIds) packagedShells.add(id);
+    for (const id of mod.componentIds) packagedComponents.add(id);
+    for (const id of mod.resourceIds) packagedResources.add(id);
+  }
 
   // Rule 1: Broken Reference (error)
   const seenBroken = new Set<string>();
@@ -506,9 +530,13 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
     });
   };
   for (const feat of project.features) {
+    const featKind = feat.kind ?? 'ui';
+    const isNonUiPackaged =
+      (featKind === 'library' || featKind === 'concept') && packagedFeatures.has(feat.id);
+    const featInactive = isInactiveStatus(feat.status);
     const directOrReqBacked = isFeatBacked(feat);
     for (const req of feat.requirements) {
-      if (req.status === 'deferred') continue;
+      if (isInactiveStatus(req.status) || featInactive || isNonUiPackaged) continue;
       const reqOut = outgoing.get(req.id) ?? [];
       const reqIn = incoming.get(req.id) ?? [];
       const reqBacked =
@@ -523,12 +551,12 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
         });
       }
     }
-    const allReqsDeferred =
-      feat.requirements.length > 0 && feat.requirements.every((r) => r.status === 'deferred');
+    const allReqsInactive =
+      feat.requirements.length > 0 && feat.requirements.every((r) => isInactiveStatus(r.status));
     const childBacked = project.features.some(
       (child) => child.parentFeatureId === feat.id && isFeatBacked(child),
     );
-    if (!directOrReqBacked && !childBacked && !allReqsDeferred) {
+    if (!directOrReqBacked && !childBacked && !allReqsInactive && !featInactive && !isNonUiPackaged) {
       addIssue({
         rule: 'unbacked_feature_or_req',
         severity: 'warning',
@@ -556,6 +584,7 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
     }
   }
   for (const cmp of project.components) {
+    if (isInactiveStatus(cmp.status)) continue;
     if (!mountedCmpIds.has(cmp.id)) {
       addIssue({
         rule: 'unmounted_component',
@@ -567,17 +596,8 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
   }
 
   // Rule 5: Unpackaged Entity (warning) — Feature, Shell, Component, Resource not in any Module
-  const packagedFeatures = new Set<string>();
-  const packagedShells = new Set<string>();
-  const packagedComponents = new Set<string>();
-  const packagedResources = new Set<string>();
-  for (const mod of project.modules) {
-    for (const id of mod.featureIds) packagedFeatures.add(id);
-    for (const id of mod.shellIds) packagedShells.add(id);
-    for (const id of mod.componentIds) packagedComponents.add(id);
-    for (const id of mod.resourceIds) packagedResources.add(id);
-  }
   for (const feat of project.features) {
+    if (isInactiveStatus(feat.status)) continue;
     if (!packagedFeatures.has(feat.id)) {
       addIssue({
         rule: 'unpackaged_entity',
@@ -588,6 +608,7 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
     }
   }
   for (const shl of project.shells) {
+    if (isInactiveStatus(shl.status)) continue;
     if (!packagedShells.has(shl.id)) {
       addIssue({
         rule: 'unpackaged_entity',
@@ -598,6 +619,7 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
     }
   }
   for (const cmp of project.components) {
+    if (isInactiveStatus(cmp.status)) continue;
     if (!packagedComponents.has(cmp.id)) {
       addIssue({
         rule: 'unpackaged_entity',
@@ -655,6 +677,32 @@ export function buildTraceabilityIndex(project: SlothSpecsProject): Traceability
         message: `Module ${mod.id} (${mod.title}) contains zero assigned entities.`,
       });
     }
+  }
+
+  // Rule 8: Missing Replacement (error)
+  const checkSupersededReplacement = (id: string, label: string, status?: string, replacedBy?: string[]) => {
+    if (status !== 'superseded') return;
+    const validIds = (replacedBy ?? []).filter((v) => v.trim().length > 0);
+    if (validIds.length === 0) {
+      addIssue({
+        rule: 'missing_replacement',
+        severity: 'error',
+        entityId: id,
+        message: `${label} is marked "superseded" but replacedBy is empty.`,
+      });
+    }
+  };
+  for (const feat of project.features) {
+    checkSupersededReplacement(feat.id, `Feature ${feat.id} (${feat.title})`, feat.status, feat.replacedBy);
+    for (const req of feat.requirements) {
+      checkSupersededReplacement(req.id, `Requirement ${req.id}`, req.status, req.replacedBy);
+    }
+  }
+  for (const shl of project.shells) {
+    checkSupersededReplacement(shl.id, `Shell ${shl.id} (${shl.title})`, shl.status, shl.replacedBy);
+  }
+  for (const cmp of project.components) {
+    checkSupersededReplacement(cmp.id, `Component ${cmp.id} (${cmp.title})`, cmp.status, cmp.replacedBy);
   }
 
   const totalLinks = Array.from(outgoing.values()).reduce((sum, list) => sum + list.length, 0);
@@ -749,4 +797,5 @@ export const AUDIT_RULE_LABELS: Record<AuditIssue['rule'], string> = {
   unpackaged_entity: 'Unassigned to Module',
   unused_role: 'Unused Role',
   empty_module: 'Empty Module',
+  missing_replacement: 'Missing Replacement',
 };

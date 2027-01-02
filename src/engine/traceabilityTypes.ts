@@ -45,7 +45,8 @@ export type AuditRule =
   | 'unmounted_component'
   | 'unpackaged_entity'
   | 'unused_role'
-  | 'empty_module';
+  | 'empty_module'
+  | 'missing_replacement';
 
 export interface AuditIssue {
   id: string;

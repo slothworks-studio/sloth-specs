@@ -143,7 +143,7 @@ describe('TypeRef formatting & serialization', () => {
     if (res.ok) {
       expect(res.migrated).toBe(true);
       expect(res.fromVersion).toBe(1);
-      expect(res.project.schemaVersion).toBe(5);
+      expect(res.project.schemaVersion).toBe(6);
       expect(res.project.pages).toEqual([]);
       expect(res.project.scripts).toEqual([]);
       expect(res.project.overview.stack).toBeUndefined();
@@ -176,8 +176,8 @@ describe('TypeRef formatting & serialization', () => {
       // Re-running migration on already-v5 project is a clean no-op
       const secondPass = migrateProject(res.project);
       expect(secondPass.migrated).toBe(false);
-      expect(secondPass.fromVersion).toBe(5);
-      expect(secondPass.toVersion).toBe(5);
+      expect(secondPass.fromVersion).toBe(6);
+      expect(secondPass.toVersion).toBe(6);
     }
   });
 

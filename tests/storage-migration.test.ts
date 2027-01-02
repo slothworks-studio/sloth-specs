@@ -138,7 +138,7 @@ describe('Storage backend & legacy quick-specs migration', () => {
     const firstOpen = await loadAllProjectsWithMigrationInfo();
     expect(firstOpen.migratedCount).toBe(1);
     expect(firstOpen.projects).toHaveLength(1);
-    expect(firstOpen.projects[0].schemaVersion).toBe(5);
+    expect(firstOpen.projects[0].schemaVersion).toBe(6);
     expect(firstOpen.projects[0].pages).toEqual([]);
     expect(firstOpen.projects[0].scripts).toEqual([]);
     expect(firstOpen.projects[0].overview.crossCuttingItems).toHaveLength(3);
@@ -147,20 +147,20 @@ describe('Storage backend & legacy quick-specs migration', () => {
       details: 'JWT auth',
     });
 
-    // Confirm upgraded v5 project was persisted back to storage
+    // Confirm upgraded v6 project was persisted back to storage
     const storedRaw = JSON.parse(fakeLs.getItem('sloth-specs:projects:v1') ?? '[]') as Array<
       Record<string, unknown>
     >;
-    expect(storedRaw[0].schemaVersion).toBe(5);
+    expect(storedRaw[0].schemaVersion).toBe(6);
     expect((storedRaw[0].overview as Record<string, unknown>).crossCutting).toBeUndefined();
 
     // Subsequent open should require zero migrations
     const secondOpen = await loadAllProjectsWithMigrationInfo();
     expect(secondOpen.migratedCount).toBe(0);
-    expect(secondOpen.projects[0].schemaVersion).toBe(5);
+    expect(secondOpen.projects[0].schemaVersion).toBe(6);
   });
 
-  it('auto-migrates stored v3 projects to v5 preserving omitted requirement status and assetPath', () => {
+  it('auto-migrates stored v3 projects to v6 preserving omitted requirement status and assetPath', () => {
     const v3Base = createBlankProject('V3 Project');
     const v3Project = {
       ...v3Base,
@@ -207,16 +207,17 @@ describe('Storage backend & legacy quick-specs migration', () => {
     const res = migrateProject(v3Project);
     expect(res.migrated).toBe(true);
     expect(res.fromVersion).toBe(3);
-    expect(res.toVersion).toBe(5);
-    expect(res.project.schemaVersion).toBe(5);
+    expect(res.toVersion).toBe(6);
+    expect(res.project.schemaVersion).toBe(6);
     expect(res.project.features[0].requirements[0].status).toBe('open');
+    expect(res.project.features[0].kind).toBe('ui');
     expect(res.project.designSystem?.assets[0].assetPath).toBe('docs/assets/AST-01-mockup.png');
     expect(res.project.designSystem?.assets[0].dataUrl).toBe('');
-    // Re-running on v5 is a clean no-op
+    // Re-running on v6 is a clean no-op
     expect(migrateProject(res.project).migrated).toBe(false);
   });
 
-  it('auto-migrates stored v4 projects to v5 and normalizes docsDir', () => {
+  it('auto-migrates stored v4 projects to v6 and normalizes docsDir', () => {
     const v4Base = createBlankProject('V4 Project');
     const v4Project = {
       ...v4Base,
@@ -226,9 +227,143 @@ describe('Storage backend & legacy quick-specs migration', () => {
     const res = migrateProject(v4Project);
     expect(res.migrated).toBe(true);
     expect(res.fromVersion).toBe(4);
-    expect(res.toVersion).toBe(5);
+    expect(res.toVersion).toBe(6);
     expect(res.project.docsDir).toBe('docs/sloth-specs');
     expect(migrateProject(res.project).migrated).toBe(false);
+  });
+
+  it('auto-migrates v5 projects to v6 (superseded tags, Replaced by IDs, feature kind, shell/component status, HTML prototype)', () => {
+    const v5Base = createBlankProject('V5 Project');
+    const v5Project = {
+      ...v5Base,
+      schemaVersion: 5,
+      layout: 'split',
+      features: [
+        {
+          id: 'FEAT-01',
+          title: 'Old Feature',
+          description: 'Old flow. Replaced by @FEAT-02, FEAT-03.',
+          priority: 'must',
+          roleIds: [],
+          schemaIds: [],
+          resourceRefs: [],
+          requirements: [
+            {
+              id: 'REQ-01.1',
+              text: 'Deprecated rule',
+              status: 'open',
+              tags: ['Legacy', 'Superseded'],
+              schemaIds: [],
+              resourceRefs: [],
+              roleIds: [],
+              componentIds: [],
+            },
+            {
+              id: 'REQ-01.2',
+              text: 'Old calc step. Replaced by REQ-02.1 and REQ-02.2.',
+              tags: [],
+              schemaIds: [],
+              resourceRefs: [],
+              roleIds: [],
+              componentIds: [],
+            },
+            {
+              id: 'REQ-01.3',
+              text: '[Superseded by the wiring map, see @FEAT-02] Old wiring.',
+              tags: [],
+              schemaIds: [],
+              resourceRefs: [],
+              roleIds: [],
+              componentIds: [],
+            },
+            {
+              id: 'REQ-01.4',
+              text: '[Superseded, see @REQ-02.1] Legacy publishing note.',
+              tags: [],
+              schemaIds: [],
+              resourceRefs: [],
+              roleIds: [],
+              componentIds: [],
+            },
+          ],
+        },
+        {
+          id: 'FEAT-02',
+          title: 'Core Lib',
+          description: 'Library module',
+          priority: 'must',
+          kind: 'library',
+          roleIds: [],
+          schemaIds: [],
+          resourceRefs: [],
+          requirements: [],
+        },
+      ],
+      shells: [
+        {
+          id: 'SHL-01',
+          title: 'Legacy Shell',
+          description: 'Replaced by SHL-02.',
+          density: 'md',
+          areas: [],
+          navRules: [],
+          roleIds: [],
+          featureIds: [],
+        },
+      ],
+      components: [
+        {
+          id: 'CMP-01',
+          title: 'Old Panel',
+          kind: 'Widget/Panel',
+          description: 'Superseded by CMP-02',
+          density: 'md',
+          blocks: [],
+          featureIds: [],
+          schemaIds: [],
+        },
+      ],
+      designSystem: {
+        colors: [],
+        tokens: [],
+        rules: [],
+        assets: [
+          {
+            id: 'AST-01',
+            title: 'Interactive Proto',
+            filename: 'proto.html',
+            mimeType: 'text/html',
+            dataUrl: '',
+            byteSize: 42,
+          },
+        ],
+      },
+    };
+    const res = migrateProject(v5Project);
+    expect(res.migrated).toBe(true);
+    expect(res.fromVersion).toBe(5);
+    expect(res.toVersion).toBe(6);
+    expect((res.project as unknown as Record<string, unknown>).layout).toBeUndefined();
+    expect(res.project.features[0].kind).toBe('ui');
+    expect(res.project.features[0].status).toBe('superseded');
+    expect(res.project.features[0].replacedBy).toEqual(['FEAT-02', 'FEAT-03']);
+    expect(res.project.features[0].requirements[0].status).toBe('superseded');
+    expect(res.project.features[0].requirements[0].tags).toEqual(['Legacy']);
+    expect(res.project.features[0].requirements[1].status).toBe('superseded');
+    expect(res.project.features[0].requirements[1].replacedBy).toEqual(['REQ-02.1', 'REQ-02.2']);
+    expect(res.project.features[0].requirements[2].status).toBe('superseded');
+    expect(res.project.features[0].requirements[2].replacedBy).toEqual(['FEAT-02']);
+    expect(res.project.features[0].requirements[3].status).toBe('superseded');
+    expect(res.project.features[0].requirements[3].replacedBy).toEqual(['REQ-02.1']);
+    expect(res.project.features[1].kind).toBe('library');
+    expect(res.project.features[1].status).toBe('open');
+    expect(res.project.shells[0].status).toBe('superseded');
+    expect(res.project.shells[0].replacedBy).toEqual(['SHL-02']);
+    expect(res.project.components[0].status).toBe('superseded');
+    expect(res.project.components[0].replacedBy).toEqual(['CMP-02']);
+    expect(res.project.designSystem?.assets[0].kind).toBe('Prototype');
+    // Re-running on clean v6 (even with transient layout annotation) is a clean no-op
+    expect(migrateProject({ ...res.project, layout: 'split' }).migrated).toBe(false);
   });
 
   it('recovers cleanly when IndexedDB open is blocked and falls back to localStorage with a warning', async () => {
@@ -266,7 +401,7 @@ describe('Storage backend & legacy quick-specs migration', () => {
 
   it('deeply normalizes agent-edited JSON missing nested arrays so traceability never crashes', () => {
     const partialAgentProject = {
-      schemaVersion: 5,
+      schemaVersion: 6,
       name: 'Agent Draft',
       counters: {},
       overview: {

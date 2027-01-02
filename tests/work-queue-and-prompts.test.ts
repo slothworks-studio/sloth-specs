@@ -152,11 +152,14 @@ describe('Work Queue prompt generator', () => {
       stageUncertainAsDrafts: true,
     });
     expect(full).toContain('docs/sloth-specs/sloth-specs.json');
-    expect(full).toContain('schema/v5.json');
+    expect(full).toContain('schema/v6.json');
+    expect(full).toContain('"layout": "split"');
     expect(full).toContain('Pass 1 — Inventory & Architecture Skeleton');
     expect(full).toContain('Pass 2 — Documented Features & Requirements');
     expect(full).toContain('Pass 3 — Undocumented / Shadow Feature Discovery');
-    expect(full).toContain('needs-review');
+    expect(full).toContain('"status": "proposed"');
+    expect(full).toContain('Approve');
+    expect(full).toContain('Verify');
     expect(full).toContain('discovered');
     expect(full).toContain('.sloth-specs/work-queue.json');
     expect(full).toContain('<!-- sloth-specs:generated -->');

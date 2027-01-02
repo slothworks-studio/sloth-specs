@@ -1,16 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Code2, Plus, Trash2 } from 'lucide-react';
 import { useProjectStore } from '../../store/ProjectStoreContext';
 import {
   COMPONENT_KINDS,
   CONTROL_TYPES,
+  SPEC_STATUSES,
   type BlockAction,
   type ComponentKind,
   type ControlType,
   type GridDensity,
   type GridRect,
+  type SpecStatus,
   type WireframeBlock,
 } from '../../model/types';
+import { SPEC_STATUS_META } from '../../model/statusMeta';
+import { isHtmlAsset } from '../../engine/designSystem';
 import { clampItemsToDensity, DENSITY_ORDER, findOpenSlot, GRID_DIMS } from '../../model/grid';
 import { nextId } from '../../model/ids';
 import { SquareGridCanvas } from './SquareGridCanvas';
@@ -28,7 +32,7 @@ import { ReadOnlyTextCard } from '../common/ReadOnlyTextCard';
 import type { DesignAsset } from '../../model/types';
 
 export const ComponentDesigner: React.FC = () => {
-  const { project, updateProject, selectedIds, setSelectedId } = useProjectStore();
+  const { project, updateProject, selectedIds, setSelectedId, jumpToEntity } = useProjectStore();
   const [activeTool, setActiveTool] = useState<ControlType>('button');
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -61,6 +65,14 @@ export const ComponentDesigner: React.FC = () => {
   const assetOptions: LinkOption[] = useMemo(
     () => (project.designSystem?.assets ?? []).map((a) => ({ id: a.id, label: a.title })),
     [project.designSystem?.assets],
+  );
+  const replacementOptions: LinkOption[] = useMemo(
+    () => [
+      ...project.components.map((c) => ({ id: c.id, label: c.title })),
+      ...project.shells.map((s) => ({ id: s.id, label: s.title })),
+      ...project.features.map((f) => ({ id: f.id, label: f.title })),
+    ],
+    [project.components, project.shells, project.features],
   );
   const linkedAssets = useMemo(() => {
     const map = new Map((project.designSystem?.assets ?? []).map((a) => [a.id, a]));
@@ -109,6 +121,7 @@ export const ComponentDesigner: React.FC = () => {
             title: 'New Component',
             kind: 'Page',
             description: '',
+            status: 'open',
             density: 'md',
             blocks: [],
             featureIds: [],
@@ -248,6 +261,8 @@ export const ComponentDesigner: React.FC = () => {
           ) : (
             project.components.map((cmp) => {
               const active = selectedCmp?.id === cmp.id;
+              const cStatus: SpecStatus = cmp.status ?? 'open';
+              const isSup = cStatus === 'superseded';
               return (
                 <button
                   key={cmp.id}
@@ -260,14 +275,21 @@ export const ComponentDesigner: React.FC = () => {
                     active
                       ? 'bg-indigo-500/15 border-indigo-500/40'
                       : 'border-transparent hover:bg-slate-500/10'
-                  }`}
+                  } ${cStatus === 'deferred' || isSup ? 'opacity-75' : ''}`}
                 >
                   <div className="flex items-center justify-between gap-2 min-w-0">
-                    <span className="text-xs font-semibold truncate">{cmp.title}</span>
+                    <span className={`text-xs font-semibold truncate ${isSup ? 'line-through' : ''}`}>{cmp.title}</span>
                     <span className="text-[10px] font-mono qs-muted uppercase shrink-0">{cmp.density}</span>
                   </div>
-                  <div className="text-[10px] qs-muted mt-0.5 truncate">
-                    <span className="font-mono">{cmp.id}</span> · {cmp.kind}
+                  <div className="flex items-center justify-between gap-1 text-[10px] qs-muted mt-0.5 truncate">
+                    <span className="truncate">
+                      <span className={`font-mono ${isSup ? 'line-through' : ''}`}>{cmp.id}</span> · {cmp.kind}
+                    </span>
+                    {cStatus !== 'open' && (
+                      <span className="px-1 rounded border qs-border-subtle text-[9px] shrink-0">
+                        {SPEC_STATUS_META[cStatus].shortLabel}
+                      </span>
+                    )}
                   </div>
                 </button>
               );
@@ -320,6 +342,24 @@ export const ComponentDesigner: React.FC = () => {
                   options={COMPONENT_KINDS.map((k) => ({ value: k, label: k }))}
                   className="!w-auto min-w-[140px] min-h-[36px]"
                 />
+                <Select
+                  ariaLabel="Component status"
+                  size="xs"
+                  value={selectedCmp.status ?? 'open'}
+                  onChange={(val) =>
+                    updateProject((prev) => ({
+                      ...prev,
+                      components: prev.components.map((c) =>
+                        c.id === selectedCmp.id ? { ...c, status: val as SpecStatus } : c,
+                      ),
+                    }))
+                  }
+                  options={SPEC_STATUSES.map((s) => ({
+                    value: s,
+                    label: SPEC_STATUS_META[s].label,
+                  }))}
+                  className="!w-auto min-w-[118px] min-h-[36px]"
+                />
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -359,6 +399,34 @@ export const ComponentDesigner: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {selectedCmp.status === 'superseded' && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 space-y-2">
+                <MultiLinkPicker
+                  label="Replaced by (required for superseded)"
+                  selectedIds={selectedCmp.replacedBy ?? []}
+                  options={replacementOptions.filter((o) => o.id !== selectedCmp.id)}
+                  placeholder="Pick replacement ID"
+                  onChange={(ids) =>
+                    updateProject((prev) => ({
+                      ...prev,
+                      components: prev.components.map((c) =>
+                        c.id === selectedCmp.id
+                          ? { ...c, replacedBy: ids.length > 0 ? ids : undefined }
+                          : c,
+                      ),
+                    }))
+                  }
+                />
+                {(selectedCmp.replacedBy ?? []).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {(selectedCmp.replacedBy ?? []).map((id) => (
+                      <EntityBadge key={id} id={id} onClick={() => jumpToEntity(id)} />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Coarse blueprint control palette */}
             <div className="flex flex-wrap gap-1.5 p-2 rounded-lg border qs-border-subtle qs-panel">
@@ -459,11 +527,18 @@ export const ComponentDesigner: React.FC = () => {
                       onClick={() => setLightboxAsset(asset)}
                       className="rounded-lg border qs-border overflow-hidden bg-slate-900/20 hover:border-fuchsia-400 transition-colors cursor-pointer text-left w-28"
                     >
-                      <img
-                        src={asset.dataUrl}
-                        alt={asset.title}
-                        className="w-full h-16 object-cover bg-slate-950/40"
-                      />
+                      {isHtmlAsset(asset) ? (
+                        <div className="w-full h-16 bg-cyan-950/60 flex flex-col items-center justify-center gap-1 text-cyan-300">
+                          <Code2 className="w-4 h-4" />
+                          <span className="text-[9px] font-semibold uppercase tracking-wide">HTML Proto</span>
+                        </div>
+                      ) : (
+                        <img
+                          src={asset.dataUrl}
+                          alt={asset.title}
+                          className="w-full h-16 object-cover bg-slate-950/40"
+                        />
+                      )}
                       <div className="px-1.5 py-1 text-[10px] truncate font-medium">
                         {asset.title}
                       </div>

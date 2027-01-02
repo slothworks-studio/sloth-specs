@@ -151,8 +151,8 @@ async function runSmokeChecks() {
   if (!swCache.includes('max-age=0')) throw new Error(`Expected max-age=0 on /sw.js, got "${swCache}"`);
   console.log(`  OK: ${SITE_URL}/sw.js -> 200 (${swCache})`);
 
-  // 5) Hosted JSON Schemas (keep v4.json backwards-compatible alongside v5.json)
-  for (const schemaPath of ['/schema/v5.json', '/schema/v4.json']) {
+  // 5) Hosted JSON Schemas (keep v4.json & v5.json backwards-compatible alongside v6.json)
+  for (const schemaPath of ['/schema/v6.json', '/schema/v5.json', '/schema/v4.json']) {
     const schemaRes = await fetch(`${SITE_URL}${schemaPath}`);
     const schemaCache = schemaRes.headers.get('cache-control') ?? '';
     if (schemaRes.status !== 200) throw new Error(`Expected 200 for ${schemaPath}, got ${schemaRes.status}`);

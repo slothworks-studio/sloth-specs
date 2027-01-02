@@ -33,6 +33,16 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
       'docs/design-system.md',
       'docs/traceability.md',
       'docs/sloth-specs.json',
+      'docs/features/FEAT-01.json',
+      'docs/features/FEAT-02.json',
+      'docs/features/FEAT-03.json',
+      'docs/features/FEAT-04.json',
+      'docs/components/CMP-01.json',
+      'docs/components/CMP-02.json',
+      'docs/components/CMP-03.json',
+      'docs/components/CMP-04.json',
+      'docs/shells/SHL-01.json',
+      'docs/shells/SHL-02.json',
       'docs/pages/DOC-01-keyboard-shortcuts.md',
       'docs/pages/DOC-02-precision-formatting-rules.md',
       'docs/features/FEAT-01-basic-arithmetic-evaluation.md',
@@ -66,13 +76,29 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
     const canonicalRaw = await loaded.file('docs/sloth-specs.json')!.async('string');
     const canonical = JSON.parse(canonicalRaw) as {
       $schema?: string;
+      layout?: string;
       schemaVersion: number;
+      features?: unknown;
+      components?: unknown;
+      shells?: unknown;
       designSystem?: { assets: Array<Record<string, unknown>> };
     };
-    expect(canonical.$schema).toBe('https://specs.slothworks.studio/schema/v5.json');
-    expect(canonical.schemaVersion).toBe(5);
+    expect(canonical.$schema).toBe('https://specs.slothworks.studio/schema/v6.json');
+    expect(canonical.schemaVersion).toBe(6);
+    expect(canonical.layout).toBe('split');
+    expect(canonical.features).toBeUndefined();
+    expect(canonical.components).toBeUndefined();
+    expect(canonical.shells).toBeUndefined();
     expect(canonical.designSystem?.assets[0].assetPath).toBe('docs/assets/AST-01-calculator-layout-mockup.svg');
     expect('dataUrl' in (canonical.designSystem?.assets[0] ?? {})).toBe(false);
+
+    const feat1Split = JSON.parse(await loaded.file('docs/features/FEAT-01.json')!.async('string')) as Record<string, unknown>;
+    expect(feat1Split.id).toBe('FEAT-01');
+    expect(feat1Split.kind).toBe('ui');
+    expect(feat1Split.sortOrder).toBe(0);
+    // Keys are deterministically sorted
+    const keys = Object.keys(feat1Split);
+    expect(keys).toEqual([...keys].sort((a, b) => a.localeCompare(b)));
 
     const terminology = await loaded.file('docs/terminology.md')!.async('string');
     expect(terminology).toContain('| Term | Meaning |');
@@ -168,25 +194,54 @@ describe('Wiki ZIP & Single-File Markdown exporters', () => {
     expect(arch).not.toContain(SLOTH_SPECS_GENERATED_MARKER);
   });
 
-  it('renders checked checkboxes for done requirements and deferred notes in FEAT-XX.md', () => {
+  it('renders checked checkboxes for done, deferred, proposed, and superseded requirements with replacedBy in FEAT-XX.md', () => {
     const sample = createSampleProject();
     const feat3 = sample.features.find((f) => f.id === 'FEAT-03')!;
+    feat3.kind = 'library';
     feat3.requirements[0].status = 'done';
+    feat3.requirements[1].status = 'superseded';
+    feat3.requirements[1].replacedBy = ['REQ-03.1'];
     feat3.requirements[2].status = 'deferred';
     const files = generateWikiFiles(sample);
     const feat3Md = files.find((f) => f.path === 'docs/features/FEAT-03-calculation-history-tape.md')!.content;
+    expect(feat3Md).toContain('- **Kind:** `library`');
     expect(feat3Md).toContain('- [x] `REQ-03.1` implemented and verified.');
     expect(feat3Md).toContain('*(done)*');
-    expect(feat3Md).toContain('- [ ] `REQ-03.2` implemented and verified.');
+    expect(feat3Md).toContain('~~`REQ-03.2`~~');
+    expect(feat3Md).toContain('*(superseded — replaced by [`REQ-03.1`]');
     expect(feat3Md).toContain('- [ ] `REQ-03.3` _(deferred — out of current build scope)_.');
     expect(feat3Md).toContain('*(deferred)*');
+  });
+
+  it('exports HTML Prototype assets as UTF-8 .html files linked (not embedded) in Markdown', () => {
+    const sample = createSampleProject();
+    const protoHtml = '<!doctype html><html><body>Proto</body></html>';
+    sample.designSystem!.assets.push({
+      id: 'AST-02',
+      title: 'Layout Proto',
+      kind: 'Prototype',
+      filename: 'proto.html',
+      mimeType: 'text/html',
+      dataUrl: `data:text/html;charset=utf-8,${encodeURIComponent(protoHtml)}`,
+      byteSize: protoHtml.length,
+    });
+    sample.shells[0].assetIds = [...(sample.shells[0].assetIds ?? []), 'AST-02'];
+    const files = generateWikiFiles(sample);
+    const htmlFile = files.find((f) => f.path === 'docs/assets/AST-02-layout-proto.html');
+    expect(htmlFile?.kind).toBe('html');
+    expect(htmlFile?.content).toBe(protoHtml);
+    const dsMd = files.find((f) => f.path === 'docs/design-system.md')!.content;
+    expect(dsMd).toContain('[Open HTML Prototype](./assets/AST-02-layout-proto.html)');
+    expect(dsMd).not.toContain('![Layout Proto](./assets/AST-02-layout-proto.html)');
+    const uiMd = files.find((f) => f.path === 'docs/ui-ux.md')!.content;
+    expect(uiMd).toContain('[AST-02 — Layout Proto (HTML Prototype)](./assets/AST-02-layout-proto.html)');
   });
 
   it('produces a single-file Markdown spec with Mermaid blocks, scripts, pages, and ASCII layouts', () => {
     const sample = createSampleProject();
     const md = generateSingleFileMarkdown(sample);
     const files = generateWikiFiles(sample);
-    expect(files.length).toBe(28);
+    expect(files.length).toBe(38);
     expect(md).toContain('# RustCalc — Combined System Specification');
     expect(md).toContain('- [Terminology](#terminology)');
     expect(md).toContain('- [Scripts & Utilities](#scripts--utilities)');

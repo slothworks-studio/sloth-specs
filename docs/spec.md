@@ -26,7 +26,7 @@
 - **Build Targets:**
   - `npm run dev` — local dev server (`8120` dev, `8121` PWA preview, configured in `vite.base.ts`).
   - `npm run build:cli` — Node 22 ESM CLI bundle (`dist-cli/sloth-specs.mjs`) exposing `validate`, `sync`, and `schema`.
-  - `npm run generate:schema` — emits Draft 2020-12 JSON Schemas to `public/schema/v5.json` and `public/schema/work-queue-v1.json` (while keeping `public/schema/v4.json` hosted for backwards compatibility).
+  - `npm run generate:schema` — emits Draft 2020-12 JSON Schemas to `public/schema/v6.json` and `public/schema/work-queue-v1.json` (while keeping `public/schema/v4.json` and `public/schema/v5.json` hosted for backwards compatibility).
   - `npm run build:singlefile` — Vite build with `vite-plugin-singlefile` producing a single portable `dist-singlefile/sloth-specs.html` that works when opened directly via `file://` or hosted anywhere with zero external network requests.
   - `npm run build:pwa` — Standard Vite build with `vite-plugin-pwa` producing `dist/` with Web App Manifest, icons, hosted `/schema/*`, and offline Service Worker.
   - `npm run typecheck` — `tsc --noEmit`
@@ -127,12 +127,16 @@ export interface RoleDef {
   outOfScope?: string;         // what they cannot do
 }
 
-export type RequirementStatus = 'open' | 'done' | 'deferred';
+export type SpecStatus = 'proposed' | 'open' | 'done' | 'deferred' | 'superseded';
+export type RequirementStatus = SpecStatus;
+export type FeatureKind = 'ui' | 'library' | 'concept';
 
 export interface RequirementDef {
   id: string;                  // 'REQ-01.1'
   text: string;                // supports inline @ID chips
-  status?: RequirementStatus;  // defaults to 'open'
+  status?: SpecStatus;         // defaults to 'open'
+  replacedBy?: string[];       // required when status === 'superseded'
+  tags?: string[];
   schemaIds: string[];
   resourceRefs: string[];      // 'RES-01' or 'RES-01.fnName'
   roleIds: string[];
@@ -144,6 +148,11 @@ export interface FeatureDef {
   title: string;
   description: string;         // supports inline @ID chips
   priority: 'must' | 'should' | 'nice';
+  kind?: FeatureKind;          // defaults to 'ui'
+  status?: SpecStatus;         // defaults to 'open'
+  replacedBy?: string[];       // required when status === 'superseded'
+  sortOrder?: number;          // display order preserved across split JSON files
+  parentFeatureId?: string;
   roleIds: string[];
   schemaIds: string[];
   resourceRefs: string[];
@@ -181,11 +190,15 @@ export interface ShellDef {
   id: string;                  // 'SHL-01'
   title: string;
   description: string;
+  status?: SpecStatus;         // defaults to 'open'
+  replacedBy?: string[];       // required when status === 'superseded'
+  sortOrder?: number;
   density: GridDensity;
   areas: ShellArea[];
   navRules: NavRule[];
   roleIds: string[];
   featureIds: string[];
+  assetIds?: string[];
 }
 
 export type ControlType =
@@ -227,10 +240,14 @@ export interface ComponentDef {
   title: string;
   kind: ComponentKind;
   description: string;
+  status?: SpecStatus;         // defaults to 'open'
+  replacedBy?: string[];       // required when status === 'superseded'
+  sortOrder?: number;
   density: GridDensity;
   blocks: WireframeBlock[];
   featureIds: string[];
   schemaIds: string[];
+  assetIds?: string[];
 }
 
 export interface ModuleDependency {
@@ -320,7 +337,7 @@ export interface ProjectOverview {
 }
 
 export interface SlothSpecsProject {
-  schemaVersion: 5;            // CURRENT_SCHEMA_VERSION (v1–v4 projects auto-migrate on open/import)
+  schemaVersion: 6;            // CURRENT_SCHEMA_VERSION (v1–v5 projects auto-migrate on open/import)
   docsDir?: string;            // optional relative docs directory (e.g. 'docs' or 'docs/sloth-specs')
   id: string;
   name: string;
@@ -404,6 +421,15 @@ export interface SlothSpecsProject {
   - **Adopt Existing Repo Prompt (`AdoptRepoModal`):** Staged 3-pass prompt (Pass 1 inventory/skeleton, Pass 2 documented features tagged `needs-review`, optional Pass 3 undocumented/shadow feature discovery tagged `discovered` or staged as `draft` items in `.sloth-specs/work-queue.json`). Paired with a 1-click **Verify** shortcut in `FeaturesView` (`status: 'done'` + clears `'needs-review'`).
   - Hosted Draft 2020-12 schema at `/schema/v5.json` (`v4.json` remains hosted for backwards compatibility).
 
+- **Schema v6 additions:**
+  - **Expanded 5-state lifecycle `status` + `replacedBy`:** Features (`FEAT-XX`), Requirements (`REQ-XX.Y`), Components (`CMP-XX`), and Shells (`SHL-XX`) all support `status: 'proposed' | 'open' | 'done' | 'deferred' | 'superseded'` and `replacedBy?: string[]`. `superseded` renders struck-through with clickable replacement links and requires non-empty `replacedBy` (Rule 8 audit error). Migration `v5 -> v6` converts `superseded` tags to `status: 'superseded'` and parses `Replaced by <ID>...` into `replacedBy`.
+  - **Split JSON repository layout:** Repo folders, CLI `sync`, Export Studio, and Wiki ZIPs store `<docsDir>/sloth-specs.json` (manifest with `"layout": "split"`), `<docsDir>/features/FEAT-XX.json`, `<docsDir>/components/CMP-XX.json`, and `<docsDir>/shells/SHL-XX.json` with deterministically sorted keys and 2-space pretty-printing (`sortOrder` preserves order). IndexedDB and `.slothspecs.json` backups stay single-file, and legacy single-file `sloth-specs.json` remains readable. In split layout, lagging `counters` are a **warning** (exit `0` unless `--strict`), auto-repaired by `sloth-specs sync` and browser reload.
+  - **HTML Prototype assets:** `AssetKind` adds `'Prototype'` for `.html`/`.htm` (`text/html`) files stored under `<docsDir>/assets/` as UTF-8 HTML, previewed in a sandboxed `<iframe sandbox="allow-scripts">` (NO `allow-same-origin`) plus **Open in New Tab** (`Blob` URL).
+  - **Non-screen Feature `kind`:** `FeatureDef.kind?: 'ui' | 'library' | 'concept'` (default `'ui'`). `library` and `concept` features (and their requirements) skip Rule 3 `unbacked_feature_or_req` when owned by a `MOD-XX`.
+  - **Global viewer tag filter:** Clickable tag chips on requirement rows + cross-feature global tag filter bar above the left Features list.
+  - **Unified Review flow:** `buildAdoptRepoPrompt` sets `status: "proposed"` on extracted requirements; 1-click **Approve** (`→ open`) and **Verify** (`→ done`) handle both `status === 'proposed'` and legacy `needs-review` tags.
+  - Hosted Draft 2020-12 schema at `/schema/v6.json` (`v4.json` and `v5.json` remain hosted for backwards compatibility).
+
 ### Screen Details
 1. **Schema Designer:**
    - Master-detail list of Schemas (`SCH-XX`) + live mini Mermaid ER preview toggle.
@@ -425,7 +451,7 @@ export interface SlothSpecsProject {
    - **Live Mermaid Architecture Diagram** side/split panel rendered client-side via bundled `mermaid`, updating live as modules and dependencies change.
 7. **Traceability Health:**
    - Summary KPI bar (Total Entities, Total Links, Errors, Warnings).
-   - Categorized audit findings list (7 rules from Section 7) with one-click "Jump to item" button.
+   - Categorized audit findings list (8 rules from Section 7) with one-click "Jump to item" button.
    - Searchable/filterable **Traceability Matrix** table mapping `Feature → Roles → Schemas → Resources → Components/Shells → Modules`.
 8. **Export Studio:**
    - File tree preview of every generated file in the Wiki ZIP (`AGENTS.md`, `docs/architecture.md`, `docs/data-model.md`, ..., `docs/wireframes/*.svg`), with live Markdown/SVG preview on selection.
@@ -502,13 +528,14 @@ export interface SlothSpecsProject {
   - `audit`: `AuditIssue[]`
 
 ### Automated Health Audit Rules
-1. **Broken Reference (`error`):** Any structured link or inline `@ID` pointing to a non-existent/deleted ID.
+1. **Broken Reference (`error`):** Any structured link, `replacedBy` ID, or inline `@ID` pointing to a non-existent/deleted ID.
 2. **Orphan Schema (`warning`):** A `SCH-XX` not referenced by any other Schema, Resource Function, Feature, Requirement, Shell Area, or Component Block.
-3. **Unbacked Feature / Requirement (`warning`):** A non-deferred Feature or Requirement linked to zero UI Components AND zero Resources/Functions (`status: 'deferred'` skips individual requirements and all-deferred parent features).
-4. **Unmounted Component (`warning`):** A `CMP-XX` that is neither a Shell Area default nor targeted by any Component click-through action or Shell Nav Rule.
-5. **Unpackaged Entity (`warning`):** A Feature, Shell, Component, or Resource not assigned to any Deployable Module (`MOD-XX`).
+3. **Unbacked Feature / Requirement (`warning`):** An active `ui` Feature or Requirement linked to zero UI Components AND zero Resources/Functions (`deferred` / `superseded` items, all-inactive features, and `library` / `concept` features owned by a `MOD-XX` are skipped).
+4. **Unmounted Component (`warning`):** An active `CMP-XX` that is neither a Shell Area default nor targeted by any Component click-through action or Shell Nav Rule (`deferred` / `superseded` skipped).
+5. **Unpackaged Entity (`warning`):** An active Feature, Shell, Component, or Resource not assigned to any Deployable Module (`MOD-XX`) (`deferred` / `superseded` features/shells/components skipped).
 6. **Unused Role (`warning`):** A `ROLE-XX` not linked to any Feature, Requirement, Shell, Nav Rule, or Module.
 7. **Empty Module (`warning`):** A `MOD-XX` containing zero assigned entities.
+8. **Missing Replacement (`error`):** A Feature, Requirement, Shell, or Component marked `status: 'superseded'` with an empty `replacedBy` array.
 
 ---
 

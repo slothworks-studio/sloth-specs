@@ -200,7 +200,7 @@ async function main() {
         const adoptText = await adoptModal.getByLabel('Adopt existing repo prompt').inputValue();
         assert.ok(adoptText.includes('docs/sloth-specs'), 'Expected branded docs/sloth-specs in adopt prompt');
         assert.ok(adoptText.includes('Pass 1') && adoptText.includes('Pass 2') && adoptText.includes('Pass 3'));
-        assert.ok(adoptText.includes('needs-review') && adoptText.includes('discovered'));
+        assert.ok(adoptText.includes('"status": "proposed"') && adoptText.includes('discovered'));
         assert.ok(adoptText.includes('.sloth-specs/work-queue.json'));
         await adoptModal.getByRole('button', { name: 'Close adopt repo dialog' }).click();
         await adoptModal.waitFor({ state: 'hidden' });
@@ -572,15 +572,44 @@ async function main() {
         await page.getByTestId('requirement-inspector').getByRole('button', { name: 'Add', exact: true }).click();
         await page.getByRole('button', { name: 'Remove tag MVP' }).waitFor({ state: 'visible' });
         await page.getByRole('button', { name: 'Remove tag MVP' }).click();
-        // 1-click Verify & clear needs-review tag
+        // 1-click Verify & clear needs-review tag + Approve button + clickable tag chip & global tag filter
         await page.getByLabel('Add requirement tag').fill('needs-review');
         await page.getByTestId('requirement-inspector').getByRole('button', { name: 'Add', exact: true }).click();
+        await page.locator('[data-req-approve="REQ-01.1"]').waitFor({ state: 'visible' });
         await page.locator('[data-req-verify="REQ-01.1"]').waitFor({ state: 'visible' });
         await page.locator('[data-req-verify="REQ-01.1"]').click();
         assert.equal(await page.locator('[data-req-verify="REQ-01.1"]').count(), 0);
         assert.equal((await page.locator('[data-req-status-toggle="REQ-01.1"]').innerText()).trim(), 'Done');
         await page.locator('[data-req-status-toggle="REQ-01.1"]').click(); // Deferred
+        await page.locator('[data-req-status-toggle="REQ-01.1"]').click(); // Proposed
         await page.locator('[data-req-status-toggle="REQ-01.1"]').click(); // Open
+        assert.equal((await page.locator('[data-req-status-toggle="REQ-01.1"]').innerText()).trim(), 'Open');
+
+        // Global cross-feature tag filter & clickable tag chips on requirement rows
+        await page.locator('[data-req-row="REQ-01.1"] [data-req-tag-chip]').first().waitFor({ state: 'visible' });
+        const sampleChipTag = await page.locator('[data-req-row="REQ-01.1"] [data-req-tag-chip]').first().getAttribute('data-req-tag-chip');
+        await page.locator('[data-req-row="REQ-01.1"] [data-req-tag-chip]').first().click();
+        assert.ok(sampleChipTag, 'Expected tag attribute on chip');
+        await page.locator(`[data-global-tag-clear="true"]`).waitFor({ state: 'visible' });
+        assert.ok((await page.locator('[data-feature-row]').count()) >= 1);
+        await page.locator(`[data-global-tag-clear="true"]`).click();
+        assert.equal(await page.locator('[data-feature-row]').count(), 4);
+
+        // Superseded strikethrough + replacedBy & Feature kind selector
+        await page.getByTestId('requirement-inspector').locator('[data-req-inspector-status="superseded"]').click();
+        assert.ok((await page.getByTestId('requirement-inspector').innerText()).includes('Pick at least one replacement ID'));
+        await page.getByTestId('requirement-inspector').getByRole('button', { name: /Pick replacement ID/ }).click();
+        await page.getByTestId('requirement-inspector').getByPlaceholder('Filter by name or ID...').fill('REQ-01.2');
+        await page.getByTestId('requirement-inspector').getByRole('button', { name: /REQ-01\.2/ }).click();
+        assert.ok((await page.locator('[data-req-row="REQ-01.1"]').innerText()).includes('Replaced by:'));
+        await page.locator('[data-req-status-toggle="REQ-01.1"]').click(); // Reopen from superseded
+        assert.equal((await page.locator('[data-req-status-toggle="REQ-01.1"]').innerText()).trim(), 'Open');
+        await page.getByRole('combobox', { name: 'Feature kind' }).click();
+        await page.getByRole('listbox', { name: 'Feature kind' }).getByRole('option', { name: 'Library' }).click();
+        assert.ok((await page.locator('[data-feature-row="FEAT-01"]').innerText()).includes('Lib'));
+        await page.getByRole('combobox', { name: 'Feature kind' }).click();
+        await page.getByRole('listbox', { name: 'Feature kind' }).getByRole('option', { name: 'UI' }).click();
+        console.log('  OK: Global tag filter, superseded strikethrough/replacedBy & feature kind verified');
         assert.equal(await page.locator('select').count(), 0);
         await assertNoOverlaps(page, 'Features + Requirement Inspector (1440x960)');
         await page.setViewportSize({ width: 1024, height: 768 });
@@ -608,9 +637,11 @@ async function main() {
         await page.getByTestId('asset-lightbox').waitFor({ state: 'visible' });
         await page.keyboard.press('Escape');
         await page.getByTestId('asset-lightbox').waitFor({ state: 'hidden' });
+        await page.getByRole('combobox', { name: 'Shell status' }).waitFor({ state: 'visible' });
 
         // Components
         await page.getByRole('button', { name: 'Components', exact: true }).click();
+        await page.getByRole('combobox', { name: 'Component status' }).waitFor({ state: 'visible' });
         await page.locator('[data-grid-item-id="BLK-03"]').waitFor({ state: 'visible' });
         await page.locator('[data-grid-item-id="BLK-03"]').click();
         await page.getByRole('button', { name: 'Increase W' }).click();
@@ -668,6 +699,21 @@ async function main() {
         await page.locator('[data-asset-thumb="AST-02"]').click();
         await page.getByTestId('asset-lightbox').waitFor({ state: 'visible' });
         await page.keyboard.press('Escape');
+        // Upload HTML Prototype asset and verify sandboxed iframe (NO allow-same-origin)
+        await page.locator('input[type="file"][accept*=".html"]').setInputFiles({
+          name: 'calc-proto.html',
+          mimeType: 'text/html',
+          buffer: Buffer.from('<!doctype html><html><body><h1>Calc Proto</h1></body></html>'),
+        });
+        await page.locator('[data-asset-thumb="AST-03"]').waitFor({ state: 'visible' });
+        await page.locator('[data-asset-thumb="AST-03"]').click();
+        const protoFrame = page.getByTestId('html-prototype-iframe');
+        await protoFrame.waitFor({ state: 'visible' });
+        assert.equal(await protoFrame.getAttribute('sandbox'), 'allow-scripts', 'HTML Prototype iframe must NOT allow-same-origin');
+        await page.getByTestId('open-prototype-tab-btn').waitFor({ state: 'visible' });
+        await page.keyboard.press('Escape');
+        await page.getByTestId('asset-lightbox').waitFor({ state: 'hidden' });
+        console.log('  OK: HTML Prototype upload & sandboxed iframe Lightbox verified');
         await assertNoOverlaps(page, 'Design (Assets)');
 
         // Module Map
@@ -699,6 +745,7 @@ async function main() {
         assert.equal(await page.locator('[data-audit-entity="REQ-03.3"]').count(), 0, 'Deferred REQ-03.3 should suppress unlinked warning');
         await page.locator('aside nav').getByRole('button', { name: /Features/ }).click();
         await page.locator('[data-feature-row="FEAT-03"]').click();
+        await page.locator('[data-req-status-toggle="REQ-03.3"]').click(); // Proposed
         await page.locator('[data-req-status-toggle="REQ-03.3"]').click(); // back to Open
         await page.locator('[data-req-status-toggle="REQ-03.1"]').click(); // Done -> check Export Studio renders [x]
         await page.locator('aside nav').getByRole('button', { name: /Export/ }).click();
@@ -710,6 +757,7 @@ async function main() {
         await page.locator('aside nav').getByRole('button', { name: /Features/ }).click();
         await page.locator('[data-feature-row="FEAT-03"]').click();
         await page.locator('[data-req-status-toggle="REQ-03.1"]').click(); // Deferred
+        await page.locator('[data-req-status-toggle="REQ-03.1"]').click(); // Proposed
         await page.locator('[data-req-status-toggle="REQ-03.1"]').click(); // back to Open
         await page.locator('[data-req-row="REQ-03.3"]').click();
         const backlinksHeading = page.getByRole('heading', { name: /Used by \(/ }).first();
@@ -720,17 +768,24 @@ async function main() {
         await page.getByRole('heading', { name: 'Module Map' }).waitFor({ state: 'visible' });
         console.log('  OK: Requirement status cycling (Open/Done/Deferred), deferred warning suppression, [x] export & Backlink jump verified');
 
-        // Verify hosted JSON Schemas (both v5 and backwards-compatible v4) on local preview server
+        // Verify hosted JSON Schemas (v6, v5, and backwards-compatible v4) on local preview server
         const schemaCheck = await page.evaluate(async () => {
+          const r6 = await fetch('/schema/v6.json');
           const r5 = await fetch('/schema/v5.json');
           const r4 = await fetch('/schema/v4.json');
-          return { s5: r5.status, j5: await r5.json(), s4: r4.status, j4: await r4.json() };
+          return {
+            s6: r6.status, j6: await r6.json(),
+            s5: r5.status, j5: await r5.json(),
+            s4: r4.status, j4: await r4.json(),
+          };
         });
+        assert.equal(schemaCheck.s6, 200);
+        assert.equal(schemaCheck.j6.title, 'SlothSpecsProject');
         assert.equal(schemaCheck.s5, 200);
         assert.equal(schemaCheck.j5.title, 'SlothSpecsProject');
         assert.equal(schemaCheck.s4, 200);
         assert.equal(schemaCheck.j4.title, 'SlothSpecsProject');
-        console.log('  OK: /schema/v5.json and /schema/v4.json served cleanly');
+        console.log('  OK: /schema/v6.json, /schema/v5.json, and /schema/v4.json served cleanly');
 
         // Export Studio: Rendered Wiki Preview navigation + inline SVG + Raw toggle + Eject modal + ZIP download
         await page.locator('aside nav').getByRole('button', { name: /Export/ }).click();
@@ -759,7 +814,17 @@ async function main() {
         await exportSidebar.getByRole('button', { name: 'docs/scripts.md' }).click();
         assert.ok((await page.getByTestId('export-code-preview').innerText()).includes('cargo run'));
         await exportSidebar.getByRole('button', { name: 'docs/sloth-specs.json' }).click();
-        assert.ok((await page.getByTestId('export-code-preview').innerText()).includes('"slug": "rustcalc"'));
+        assert.ok((await page.getByTestId('export-code-preview').innerText()).includes('"layout": "split"'));
+        await exportSidebar.getByRole('button', { name: 'docs/features/FEAT-01.json' }).click();
+        assert.ok((await page.getByTestId('export-code-preview').innerText()).includes('"id": "FEAT-01"'));
+        await exportSidebar.getByRole('button', { name: 'docs/components/CMP-01.json' }).click();
+        assert.ok((await page.getByTestId('export-code-preview').innerText()).includes('"id": "CMP-01"'));
+        await exportSidebar.getByRole('button', { name: 'docs/shells/SHL-01.json' }).click();
+        assert.ok((await page.getByTestId('export-code-preview').innerText()).includes('"id": "SHL-01"'));
+        await exportSidebar.getByRole('button', { name: 'docs/assets/AST-03-calc-proto.html' }).click();
+        await page.getByRole('button', { name: 'Preview', exact: true }).click();
+        assert.equal(await page.getByTestId('export-html-preview').getAttribute('sandbox'), 'allow-scripts');
+        await page.getByRole('button', { name: 'Raw', exact: true }).click();
         await exportSidebar.getByRole('button', { name: 'docs/wireframes/SHL-01-calculator-window.svg' }).click();
         await page.getByTestId('export-svg-preview').locator('svg').waitFor({ state: 'visible' });
         await exportSidebar.getByRole('button', { name: 'docs/wireframes/architecture-modules.svg' }).click();
@@ -888,9 +953,9 @@ async function main() {
         assert.equal(idbInfo.version, 3, `Expected IndexedDB v3, got ${idbInfo.version}`);
         assert.ok(idbInfo.stores.includes('folderHandles'), `Expected folderHandles store, got: ${idbInfo.stores.join(', ')}`);
         assert.ok(idbInfo.stores.includes('workItems'), `Expected workItems store, got: ${idbInfo.stores.join(', ')}`);
-        assert.equal(idbInfo.schemaVersion, 5, `Expected project upgraded to schemaVersion 5, got ${idbInfo.schemaVersion}`);
+        assert.equal(idbInfo.schemaVersion, 6, `Expected project upgraded to schemaVersion 6, got ${idbInfo.schemaVersion}`);
         assert.equal(upErrors.length, 0, `IDB upgrade errors: ${upErrors.join(' | ')}`);
-        console.log('  OK: IndexedDB v1 -> v3 upgrade (folderHandles + workItems) & v2 -> v5 project auto-migration verified');
+        console.log('  OK: IndexedDB v1 -> v3 upgrade (folderHandles + workItems) & v2 -> v6 project auto-migration verified');
         await upgradeContext.close();
       } finally {
         server.close();

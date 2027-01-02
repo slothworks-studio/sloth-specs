@@ -1,7 +1,11 @@
-import React, { useEffect } from 'react';
-import { ArrowUpRight, X } from 'lucide-react';
+import React, { useEffect, useMemo } from 'react';
+import { ArrowUpRight, ExternalLink, X } from 'lucide-react';
 import type { DesignAsset } from '../../model/types';
-import { formatByteSize } from '../../engine/designSystem';
+import {
+  decodeHtmlAssetContent,
+  formatByteSize,
+  isHtmlAsset,
+} from '../../engine/designSystem';
 import { useProjectStore } from '../../store/ProjectStoreContext';
 import { EntityBadge } from './EntityBadge';
 import { MarkdownText } from './MarkdownText';
@@ -23,7 +27,20 @@ export const AssetLightbox: React.FC<AssetLightboxProps> = ({ asset, onClose }) 
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [asset, onClose]);
 
+  const htmlAsset = asset ? isHtmlAsset(asset) : false;
+  const htmlContent = useMemo(
+    () => (asset && htmlAsset ? decodeHtmlAssetContent(asset) : ''),
+    [asset, htmlAsset],
+  );
+
   if (!asset) return null;
+
+  const openPrototypeInNewTab = () => {
+    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank', 'noopener,noreferrer');
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
 
   return (
     <div
@@ -49,6 +66,17 @@ export const AssetLightbox: React.FC<AssetLightboxProps> = ({ asset, onClose }) 
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {htmlAsset && (
+              <button
+                type="button"
+                data-testid="open-prototype-tab-btn"
+                onClick={openPrototypeInNewTab}
+                className="qs-btn !py-1 !px-2 !text-xs"
+              >
+                Open in New Tab
+                <ExternalLink className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -72,11 +100,21 @@ export const AssetLightbox: React.FC<AssetLightboxProps> = ({ asset, onClose }) 
         </div>
 
         <div className="flex-1 overflow-auto p-4 flex items-center justify-center qs-blueprint-bg min-h-[260px]">
-          <img
-            src={asset.dataUrl}
-            alt={asset.title}
-            className="max-w-full max-h-[70vh] rounded-lg border qs-border shadow-lg object-contain bg-slate-900/20"
-          />
+          {htmlAsset ? (
+            <iframe
+              sandbox="allow-scripts"
+              srcDoc={htmlContent}
+              title={asset.title}
+              data-testid="html-prototype-iframe"
+              className="w-full h-[70vh] rounded-lg border qs-border shadow-lg bg-white"
+            />
+          ) : (
+            <img
+              src={asset.dataUrl}
+              alt={asset.title}
+              className="max-w-full max-h-[70vh] rounded-lg border qs-border shadow-lg object-contain bg-slate-900/20"
+            />
+          )}
         </div>
 
         {asset.notes && (

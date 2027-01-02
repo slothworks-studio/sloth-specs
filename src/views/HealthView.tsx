@@ -60,7 +60,7 @@ export const HealthView: React.FC = () => {
       <div>
         <h2 className="text-lg font-bold">Traceability Health</h2>
         <p className="text-xs qs-muted">
-          Automated 7-rule audit catching broken refs, orphans, unbacked features/requirements, unmounted components, unpackaged entities, unused roles, and empty modules.
+          Automated 8-rule audit catching broken refs, orphans, unbacked UI features/requirements, unmounted components, unpackaged entities, unused roles, empty modules, and superseded items missing replacedBy.
         </p>
       </div>
 
@@ -107,7 +107,7 @@ export const HealthView: React.FC = () => {
               value={ruleFilter}
               onChange={(val) => setRuleFilter(val as 'all' | AuditRule)}
               options={[
-                { value: 'all', label: 'All 7 Rules' },
+                { value: 'all', label: 'All 8 Rules' },
                 ...(Object.keys(AUDIT_RULE_LABELS) as AuditRule[]).map((rule) => ({
                   value: rule,
                   label: AUDIT_RULE_LABELS[rule],

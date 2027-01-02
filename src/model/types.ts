@@ -69,12 +69,27 @@ export interface RoleDef {
   outOfScope?: string;         // what they cannot do
 }
 
-export type RequirementStatus = 'open' | 'done' | 'deferred';
+export type SpecStatus = 'proposed' | 'open' | 'done' | 'deferred' | 'superseded';
+
+export const SPEC_STATUSES: SpecStatus[] = [
+  'proposed',
+  'open',
+  'done',
+  'deferred',
+  'superseded',
+];
+
+export type RequirementStatus = SpecStatus;
+
+export type FeatureKind = 'ui' | 'library' | 'concept';
+
+export const FEATURE_KINDS: FeatureKind[] = ['ui', 'library', 'concept'];
 
 export interface RequirementDef {
   id: string;                  // 'REQ-01.1'
   text: string;                // supports inline @ID chips
-  status?: RequirementStatus;  // defaults to 'open'
+  status?: SpecStatus;         // defaults to 'open'
+  replacedBy?: string[];       // required when status === 'superseded'
   tags?: string[];             // lightweight virtual grouping labels
   schemaIds: string[];
   resourceRefs: string[];      // 'RES-01' or 'RES-01.fnName'
@@ -87,6 +102,10 @@ export interface FeatureDef {
   title: string;
   description: string;         // supports inline @ID chips
   priority: 'must' | 'should' | 'nice';
+  kind?: FeatureKind;          // defaults to 'ui'
+  status?: SpecStatus;         // defaults to 'open'
+  replacedBy?: string[];       // required when status === 'superseded'
+  sortOrder?: number;          // display order preserved across split JSON files
   parentFeatureId?: string;    // optional 1-level parent feature
   roleIds: string[];
   schemaIds: string[];
@@ -125,6 +144,9 @@ export interface ShellDef {
   id: string;                  // 'SHL-01'
   title: string;
   description: string;
+  status?: SpecStatus;         // defaults to 'open'
+  replacedBy?: string[];       // required when status === 'superseded'
+  sortOrder?: number;          // display order preserved across split JSON files
   density: GridDensity;
   areas: ShellArea[];
   navRules: NavRule[];
@@ -173,6 +195,9 @@ export interface ComponentDef {
   title: string;
   kind: ComponentKind;
   description: string;
+  status?: SpecStatus;         // defaults to 'open'
+  replacedBy?: string[];       // required when status === 'superseded'
+  sortOrder?: number;          // display order preserved across split JSON files
   density: GridDensity;
   blocks: WireframeBlock[];
   featureIds: string[];
@@ -270,7 +295,7 @@ export interface CrossCuttingEntry {
 }
 
 export const MIN_SUPPORTED_SCHEMA_VERSION = 1 as const;
-export const CURRENT_SCHEMA_VERSION = 5 as const;
+export const CURRENT_SCHEMA_VERSION = 6 as const;
 export type SchemaVersion = typeof CURRENT_SCHEMA_VERSION;
 
 export interface ProjectOverview {
@@ -353,6 +378,7 @@ export interface DesignRule {
 
 export type AssetKind =
   | 'Mockup'
+  | 'Prototype'
   | 'Reference'
   | 'Icon'
   | 'Diagram'
@@ -361,6 +387,7 @@ export type AssetKind =
 
 export const ASSET_KINDS: AssetKind[] = [
   'Mockup',
+  'Prototype',
   'Reference',
   'Icon',
   'Diagram',

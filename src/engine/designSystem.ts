@@ -72,9 +72,21 @@ export function generateDesignSystemCss(ds: DesignSystemDef): string {
   return sections.join('\n\n');
 }
 
+export function isHtmlAsset(asset: Pick<DesignAsset, 'mimeType' | 'filename'>): boolean {
+  const mime = (asset.mimeType || '').toLowerCase();
+  const name = (asset.filename || '').toLowerCase();
+  return mime.includes('html') || name.endsWith('.html') || name.endsWith('.htm');
+}
+
+export function decodeHtmlAssetContent(asset: Pick<DesignAsset, 'dataUrl'>): string {
+  if (!asset.dataUrl) return '';
+  return new TextDecoder().decode(dataUrlToBytes(asset.dataUrl));
+}
+
 export function getAssetExtension(mimeType: string, fallbackFilename?: string): string {
   const mime = (mimeType || '').toLowerCase();
   if (mime.includes('svg')) return 'svg';
+  if (mime.includes('html')) return 'html';
   if (mime.includes('png')) return 'png';
   if (mime.includes('jpeg') || mime.includes('jpg')) return 'jpg';
   if (mime.includes('webp')) return 'webp';
@@ -126,9 +138,14 @@ export function dataUrlToBytes(dataUrl: string): Uint8Array {
  */
 export function bytesToDataUrl(bytes: Uint8Array, mimeType: string): string {
   const mime = (mimeType || 'application/octet-stream').trim();
-  if (mime.toLowerCase().includes('svg')) {
+  const lower = mime.toLowerCase();
+  if (lower.includes('svg')) {
     const text = new TextDecoder().decode(bytes);
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
+  }
+  if (lower.includes('html')) {
+    const text = new TextDecoder().decode(bytes);
+    return `data:text/html;charset=utf-8,${encodeURIComponent(text)}`;
   }
   let base64: string;
   if (typeof btoa === 'function') {
@@ -160,9 +177,16 @@ export async function processUploadedAssetFile(
 ): Promise<ProcessedAsset> {
   const maxDim = options.maxDim ?? 1600;
   const titleFromFile = file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim() || 'Asset';
-  const mimeType = file.type || (file.name.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream');
+  const lowerName = file.name.toLowerCase();
+  const mimeType =
+    file.type ||
+    (lowerName.endsWith('.svg')
+      ? 'image/svg+xml'
+      : lowerName.endsWith('.html') || lowerName.endsWith('.htm')
+        ? 'text/html'
+        : 'application/octet-stream');
 
-  if (mimeType === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg')) {
+  if (mimeType === 'image/svg+xml' || lowerName.endsWith('.svg')) {
     const text = await file.text();
     const vbMatch = /viewBox\s*=\s*["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)/i.exec(text);
     const width = vbMatch ? Math.round(Number(vbMatch[1])) : undefined;
@@ -176,6 +200,18 @@ export async function processUploadedAssetFile(
       byteSize: new TextEncoder().encode(text).length,
       width,
       height,
+    };
+  }
+
+  if (mimeType.toLowerCase().includes('html') || lowerName.endsWith('.html') || lowerName.endsWith('.htm')) {
+    const text = await file.text();
+    const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(text)}`;
+    return {
+      title: titleFromFile,
+      filename: file.name,
+      mimeType: 'text/html',
+      dataUrl,
+      byteSize: new TextEncoder().encode(text).length,
     };
   }
 

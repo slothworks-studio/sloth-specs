@@ -13,12 +13,12 @@ function printHelp(): void {
   console.log(`Usage: sloth-specs <command> [options]
 
 Commands:
-  validate [path]          Validate docs/sloth-specs.json, counters, asset paths, and Health Audit
-  sync [dir]               Validate, repair counters, and regenerate docs/*.md, SVGs, and AGENTS.md
+  validate [path]          Validate split/single sloth-specs.json, counters, assets, and 8-rule Health Audit
+  sync [dir]               Validate, repair counters, migrate to split layout, and regenerate docs/SVGs/AGENTS.md
   schema                   Output the JSON Schema (Draft 2020-12) for docs/sloth-specs.json
 
 Options:
-  --strict                 Exit with code 1 if any Health Audit warnings are present
+  --strict                 Exit with code 1 if any Health Audit or split counter warnings are present
   --dry-run                (sync) Preview files that would be written or pruned without touching disk
   --json                   Output machine-readable JSON result
   --work-queue             (schema) Output the schema for .sloth-specs/work-queue.json

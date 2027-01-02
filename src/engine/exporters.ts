@@ -39,8 +39,10 @@ import {
   computeContrastRatio,
   contrastGrade,
   dataUrlToBytes,
+  decodeHtmlAssetContent,
   formatByteSize,
   generateDesignSystemCss,
+  isHtmlAsset,
 } from './designSystem';
 
 import { buildEntityDeepLink, normalizeSpecAppUrl } from '../model/deepLinks';
@@ -52,8 +54,32 @@ export const SLOTH_SPECS_GENERATED_MARKER = '<!-- sloth-specs:generated -->';
 export interface ExportFile {
   path: string;
   content: string;
-  kind: 'markdown' | 'svg' | 'binary' | 'json';
+  kind: 'markdown' | 'svg' | 'binary' | 'json' | 'html';
   dataUrl?: string;
+}
+
+/**
+ * Recursively sorts object keys lexicographically so JSON diffs stay minimal and deterministic.
+ */
+export function stableSortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => stableSortKeys(item));
+  }
+  if (value && typeof value === 'object') {
+    const src = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(src).sort((a, b) => a.localeCompare(b))) {
+      const v = src[key];
+      if (v === undefined) continue;
+      sorted[key] = stableSortKeys(v);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+export function stableJsonStringify(value: unknown): string {
+  return `${JSON.stringify(stableSortKeys(value), null, 2)}\n`;
 }
 
 export interface WikiExportOptions {
@@ -296,21 +322,26 @@ export function buildAgentsMd(
       ? []
       : [
           '## Working with Sloth Specs',
-          `- **\`${specPath}\` is the canonical editable spec.** When requirements, schemas, scripts, pages, or ADRs change during development, edit \`${specPath}\` directly (preserve stable IDs and increment \`counters.<PREFIX>\` when adding new items; never reuse deleted IDs).`,
-          `- **Do not hand-edit generated views** (\`${docsDir}/wireframes/*.svg\`, \`${docsDir}/traceability.md\`, or Mermaid diagrams in \`${docsDir}/*.md\`). Sloth Specs reloads \`${specPath}\` and regenerates changed docs automatically.`,
+          `- **Split JSON layout is the canonical editable spec.** Keep project-level metadata (overview, terminology, pages, scripts, schemas, resources, roles, modules, designSystem, counters) in [\`${specPath}\`](${specPath}) with \`"layout": "split"\`. Each feature, component, and shell lives in its own pretty-printed, sorted-key JSON file:`,
+          `  - Features & requirements: \`${docsDir}/features/FEAT-XX.json\``,
+          `  - Components: \`${docsDir}/components/CMP-XX.json\``,
+          `  - Shells: \`${docsDir}/shells/SHL-XX.json\``,
+          `  - Preserve stable IDs, never reuse deleted IDs, and keep keys sorted (single-file \`${specPath}\` is still read for backwards compatibility).`,
+          `- **Do not hand-edit generated views** (\`${docsDir}/wireframes/*.svg\`, \`${docsDir}/traceability.md\`, or Mermaid diagrams in \`${docsDir}/*.md\`). Sloth Specs reloads the split JSON files and regenerates changed docs automatically.`,
           `- **Always deep-link IDs in conversation:** When discussing requirements, rules, schemas, scripts, or ADRs — especially when flagging a contradiction or asking for a decision — format IDs as clickable links using \`${baseUrl}/#p=${project.slug || 'project'}&id=<ID>\` (e.g., [\`${exampleReq}\`](${exampleLink})).`,
           `- **Keep scripts up to date:** Whenever you add or modify helper scripts, build commands, CI jobs, or deploy commands, update the \`scripts\` array in \`${specPath}\` (\`SCR-XX\`, free-text \`usage\`).`,
           '- **Do not edit outside the `sloth-specs` markers** when updating generated sections; custom project rules outside the markers are preserved.',
           '',
           '### Canonical JSON Edit Checklist',
-          '- **Monotonic counters:** Keep `counters.<PREFIX>` ≥ the highest ID number (zero-padded feature keys: `"REQ:05"` for `FEAT-05`; `"AREA"` for shell areas). Never reuse deleted IDs.',
-          `- **Requirement \`status\`:** Set \`"open" | "done" | "deferred"\` on each \`REQ-XX.Y\`. Flip to \`"done"\` when verified so \`${docsDir}/features/*.md\` renders \`- [x]\`; use \`"deferred"\` for out-of-scope future items to suppress unlinked audit warnings.`,
-          '- **Zero-warning traceability:** Add new `FEAT-XX` IDs to both owning `MOD-XX.featureIds` and `SHL-XX.featureIds` (plus `shellIds`/`componentIds`/`resourceIds` on modules); link non-deferred `REQ-XX.Y` to a `CMP-XX` or `RES-XX[.fn]`; mount every `CMP-XX` in a shell area, nav rule, slot, or click-through action.',
-          `- **Externalized assets:** Store images/SVGs under \`${docsDir}/assets/\` and reference them with \`assetPath: "${docsDir}/assets/AST-XX-..."\` in \`${specPath}\` — do not inline base64 \`dataUrl\` blobs.`,
+          '- **Parallel-agent counters:** In split layout, avoid editing `counters` in `' + specPath + '` on feature branches to prevent merge conflicts — lagging `counters` are only a **warning** in `sloth-specs validate` and are auto-repaired by `sloth-specs sync` and browser reload. When adding IDs, pick an unused number higher than existing files (zero-padded requirement keys: `"REQ:05"` for `FEAT-05`; `"AREA"` for shell areas).',
+          `- **5-state lifecycle \`status\` + \`replacedBy\`:** Features, requirements, components, and shells share \`status: "proposed" | "open" | "done" | "deferred" | "superseded"\`. Use \`"proposed"\` for newly drafted items awaiting review; flip verified items to \`"done"\` so \`${docsDir}/features/*.md\` renders \`- [x]\`; use \`"deferred"\` to suppress unlinked/unmounted/unassigned warnings; when setting \`"superseded"\`, populate \`replacedBy: ["<ID>", ...]\` (empty \`replacedBy\` is an audit error).`,
+          '- **Feature `kind`:** Set optional `kind: "ui" | "library" | "concept"` (default `"ui"`) on `FEAT-XX`. `library` and `concept` features skip the "no linked UI component" warning as long as they are owned by a `MOD-XX`.',
+          '- **Zero-warning traceability:** Add new `FEAT-XX` IDs to both owning `MOD-XX.featureIds` and `SHL-XX.featureIds` (plus `shellIds`/`componentIds`/`resourceIds` on modules); link active `ui` `REQ-XX.Y` to a `CMP-XX` or `RES-XX[.fn]`; mount every active `CMP-XX` in a shell area, nav rule, slot, or click-through action.',
+          `- **Externalized assets (incl. HTML Prototypes):** Store images, SVGs, and interactive \`.html\` prototypes (\`kind: "Prototype"\`, \`mimeType: "text/html"\`) under \`${docsDir}/assets/\` and reference them with \`assetPath: "${docsDir}/assets/AST-XX-..."\` in \`${specPath}\` — do not inline base64 \`dataUrl\` blobs.`,
           `- **Overwrite protection:** Generated Markdown/SVG files carry \`${SLOTH_SPECS_GENERATED_MARKER}\`. Sloth Specs refuses to overwrite unmarked hand-written files; keep custom docs separate or set \`"docsDir": "docs/sloth-specs"\`.`,
           '- **Timestamps:** Format `updatedAt` as ISO-8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`).',
           '- **Local work queue:** If `.sloth-specs/work-queue.json` exists (gitignored), update `WI-XX` `status` and `resolutionNote` directly there; never commit `.sloth-specs/`.',
-          '- **Validate & sync locally:** Run `sloth-specs validate` to check schema, counters, asset paths, and the 7-rule Health Audit, or `sloth-specs sync` to validate and regenerate Markdown, SVGs, and fenced `AGENTS.md`.',
+          '- **Validate & sync locally:** Run `sloth-specs validate` to check schema, counters, asset paths, and the 8-rule Health Audit, or `sloth-specs sync` to validate, repair counters, and regenerate Markdown, SVGs, split JSON files, and fenced `AGENTS.md`.',
           '',
         ]),
     '## Execution Guidelines',
@@ -757,13 +788,27 @@ function buildShellDocBlock(shl: ShellDef, project: SlothSpecsProject, includeSv
   const assetLines = (shl.assetIds ?? []).map((id) => {
     const asset = project.designSystem?.assets.find((a) => a.id === id);
     if (!asset) return `- \`${id}\``;
+    const fname = assetExportFilename(asset);
+    if (isHtmlAsset(asset)) {
+      return includeSvgLink
+        ? `- [${asset.id} — ${asset.title} (HTML Prototype)](./assets/${fname})`
+        : `- \`${asset.id}\` — ${asset.title} (\`${assetPathForDocsDir(fname, docsDir)}\`, HTML Prototype)`;
+    }
     return includeSvgLink
-      ? `- ![${asset.title}](./assets/${assetExportFilename(asset)}) (\`${asset.id}\` — ${asset.title})`
-      : `- \`${asset.id}\` — ${asset.title} (\`${assetPathForDocsDir(assetExportFilename(asset), docsDir)}\`)`;
+      ? `- ![${asset.title}](./assets/${fname}) (\`${asset.id}\` — ${asset.title})`
+      : `- \`${asset.id}\` — ${asset.title} (\`${assetPathForDocsDir(fname, docsDir)}\`)`;
   });
+
+  const shlStatus = shl.status ?? 'open';
+  const shlReplacedBy =
+    shl.replacedBy && shl.replacedBy.length > 0
+      ? shl.replacedBy.map((id) => resolveMentionsToWikiLinks(`@${id}`, project, false)).join(', ')
+      : '';
 
   return [
     `### ${shl.id}: ${shl.title}`,
+    `- **Status:** \`${shlStatus}\``,
+    shlReplacedBy ? `- **Replaced by:** ${shlReplacedBy}` : '',
     `- **Grid:** \`${shl.density}\` (${dims.cols}×${dims.rows} equal squares)`,
     shl.description ? `- **Description:** ${resolveMentionsToWikiLinks(shl.description, project, false)}` : '',
     '',
@@ -821,13 +866,27 @@ function buildComponentDocBlock(cmp: ComponentDef, project: SlothSpecsProject, i
   const assetLines = (cmp.assetIds ?? []).map((id) => {
     const asset = project.designSystem?.assets.find((a) => a.id === id);
     if (!asset) return `- \`${id}\``;
+    const fname = assetExportFilename(asset);
+    if (isHtmlAsset(asset)) {
+      return includeSvgLink
+        ? `- [${asset.id} — ${asset.title} (HTML Prototype)](./assets/${fname})`
+        : `- \`${asset.id}\` — ${asset.title} (\`${assetPathForDocsDir(fname, docsDir)}\`, HTML Prototype)`;
+    }
     return includeSvgLink
-      ? `- ![${asset.title}](./assets/${assetExportFilename(asset)}) (\`${asset.id}\` — ${asset.title})`
-      : `- \`${asset.id}\` — ${asset.title} (\`${assetPathForDocsDir(assetExportFilename(asset), docsDir)}\`)`;
+      ? `- ![${asset.title}](./assets/${fname}) (\`${asset.id}\` — ${asset.title})`
+      : `- \`${asset.id}\` — ${asset.title} (\`${assetPathForDocsDir(fname, docsDir)}\`)`;
   });
+
+  const cmpStatus = cmp.status ?? 'open';
+  const cmpReplacedBy =
+    cmp.replacedBy && cmp.replacedBy.length > 0
+      ? cmp.replacedBy.map((id) => resolveMentionsToWikiLinks(`@${id}`, project, false)).join(', ')
+      : '';
 
   return [
     `### ${cmp.id}: ${cmp.title} (${cmp.kind})`,
+    `- **Status:** \`${cmpStatus}\``,
+    cmpReplacedBy ? `- **Replaced by:** ${cmpReplacedBy}` : '',
     `- **Grid:** \`${cmp.density}\` (${dims.cols}×${dims.rows} equal squares)`,
     cmp.description ? `- **Description:** ${resolveMentionsToWikiLinks(cmp.description, project, false)}` : '',
     '',
@@ -894,13 +953,23 @@ function buildFeatureMd(project: SlothSpecsProject, featId: string): string {
       ...r.roleIds.map((id) => `[\`${id}\`](../roles.md#${id.toLowerCase()})`),
       ...r.componentIds.map((id) => `[\`${id}\`](../ui-ux.md#${id.toLowerCase()})`),
     ];
+    const resolvedBody = resolveMentionsToWikiLinks(r.text, project, true);
+    const repLinks =
+      r.replacedBy && r.replacedBy.length > 0
+        ? r.replacedBy.map((id) => resolveMentionsToWikiLinks(`@${id}`, project, true)).join(', ')
+        : '';
+    if (r.status === 'superseded') {
+      return `- **~~${r.id}~~:** ~~${resolvedBody}~~ *(superseded${repLinks ? ` — replaced by ${repLinks}` : ''})*${tags.length > 0 ? ` — _(${tags.join(', ')})_` : ''}`;
+    }
     const statusNote =
       r.status === 'done'
         ? ' *(done)*'
         : r.status === 'deferred'
           ? ' *(deferred)*'
-          : '';
-    return `- **${r.id}:** ${resolveMentionsToWikiLinks(r.text, project, true)}${statusNote}${tags.length > 0 ? ` — _(${tags.join(', ')})_` : ''}`;
+          : r.status === 'proposed'
+            ? ' *(proposed)*'
+            : '';
+    return `- **${r.id}:** ${resolvedBody}${statusNote}${tags.length > 0 ? ` — _(${tags.join(', ')})_` : ''}`;
   };
 
   let reqSection: string;
@@ -927,14 +996,32 @@ function buildFeatureMd(project: SlothSpecsProject, featId: string): string {
           .map((r) => {
             if (r.status === 'done') return `- [x] \`${r.id}\` implemented and verified.`;
             if (r.status === 'deferred') return `- [ ] \`${r.id}\` _(deferred — out of current build scope)_.`;
+            if (r.status === 'proposed') return `- [ ] \`${r.id}\` _(proposed — awaiting approval)_.`;
+            if (r.status === 'superseded') {
+              const repLinks =
+                r.replacedBy && r.replacedBy.length > 0
+                  ? ` — replaced by ${r.replacedBy.map((id) => resolveMentionsToWikiLinks(`@${id}`, project, true)).join(', ')}`
+                  : '';
+              return `- [ ] ~~\`${r.id}\`~~ _(superseded${repLinks})_.`;
+            }
             return `- [ ] \`${r.id}\` implemented and verified.`;
           })
           .join('\n')
       : `- [ ] \`${feat.id}\` implemented and verified.`;
 
+  const featStatus = feat.status ?? 'open';
+  const featKind = feat.kind ?? 'ui';
+  const featReplacedBy =
+    feat.replacedBy && feat.replacedBy.length > 0
+      ? feat.replacedBy.map((id) => resolveMentionsToWikiLinks(`@${id}`, project, true)).join(', ')
+      : '';
+
   return [
     `# ${feat.id}: ${feat.title}`,
     '',
+    `- **Kind:** \`${featKind}\``,
+    `- **Status:** \`${featStatus}\``,
+    featReplacedBy ? `- **Replaced by:** ${featReplacedBy}` : '',
     `- **Priority:** \`${feat.priority}\``,
     parentFeat
       ? `- **Parent Feature:** [\`${parentFeat.id}\` — ${parentFeat.title}](./${featureFilename(parentFeat.id, parentFeat.title)})`
@@ -1004,7 +1091,11 @@ function buildDesignSystemMd(project: SlothSpecsProject, includeAssetLinks: bool
             const fn = assetExportFilename(a);
             const size = formatByteSize(a.byteSize);
             const dims = a.width && a.height ? `${a.width}×${a.height}` : '—';
-            const link = includeAssetLinks ? `![${a.title}](./assets/${fn})` : `\`${assetPathForDocsDir(fn, docsDir)}\``;
+            const link = includeAssetLinks
+              ? isHtmlAsset(a)
+                ? `[Open HTML Prototype](./assets/${fn})`
+                : `![${a.title}](./assets/${fn})`
+              : `\`${assetPathForDocsDir(fn, docsDir)}\``;
             return `- **${a.id} — ${a.title}** (\`${a.kind}\`, ${dims}, ${size})${a.notes ? `: ${resolveMentionsToWikiLinks(a.notes, project, false)}` : ''}\n  ${link}`;
           })
           .join('\n')
@@ -1085,10 +1176,10 @@ function buildTraceabilityMd(project: SlothSpecsProject): string {
 }
 
 /**
- * Serializes the canonical repo-tracked `docs/sloth-specs.json` representation:
- * adds `$schema` and externalizes design-system asset payloads to `assetPath`
- * (omitting inline `dataUrl` blobs). Standalone `.slothspecs.json` backups keep
- * full inline `dataUrl` payloads so they stay self-contained.
+ * Serializes the canonical single-file `docs/sloth-specs.json` representation:
+ * adds `$schema`, sorts keys deterministically, strips transient `sortOrder`
+ * (since array order is preserved directly in single-file mode), and externalizes
+ * design-system asset payloads to `assetPath` (omitting inline `dataUrl` blobs).
  */
 export function serializeCanonicalProjectJson(
   project: SlothSpecsProject,
@@ -1096,7 +1187,7 @@ export function serializeCanonicalProjectJson(
 ): string {
   const baseUrl = normalizeSpecAppUrl(options?.baseUrl ?? project.specAppUrl);
   const docsDir = normalizeDocsDir(options?.docsDir ?? project.docsDir);
-  const { designSystem, ...rest } = project;
+  const { designSystem, features, shells, components, ...rest } = project;
   const canonicalDesignSystem = designSystem
     ? {
         ...designSystem,
@@ -1113,14 +1204,129 @@ export function serializeCanonicalProjectJson(
       }
     : undefined;
 
+  const stripTransient = <T extends { sortOrder?: number; status?: string; replacedBy?: string[] }>(item: T) => {
+    const copy = { ...item, status: item.status ?? 'open' };
+    delete copy.sortOrder;
+    if (!copy.replacedBy || copy.replacedBy.length === 0) delete copy.replacedBy;
+    return copy;
+  };
+
   const canonical: Record<string, unknown> = {
     $schema: `${baseUrl}/schema/v${CURRENT_SCHEMA_VERSION}.json`,
     ...rest,
     ...(docsDir !== DEFAULT_DOCS_DIR ? { docsDir } : {}),
+    features: features.map((f) => ({
+      ...stripTransient(f),
+      kind: f.kind ?? 'ui',
+      requirements: f.requirements.map((r) => {
+        const rc = { ...r, status: r.status ?? 'open' };
+        if (!rc.replacedBy || rc.replacedBy.length === 0) delete rc.replacedBy;
+        return rc;
+      }),
+    })),
+    shells: shells.map(stripTransient),
+    components: components.map(stripTransient),
     ...(canonicalDesignSystem ? { designSystem: canonicalDesignSystem } : {}),
   };
 
-  return `${JSON.stringify(canonical, null, 2)}\n`;
+  return stableJsonStringify(canonical);
+}
+
+/**
+ * Serializes a project into the v6 split JSON layout to avoid multi-agent merge conflicts:
+ * - `<docsDir>/sloth-specs.json` (manifest with `layout: "split"`, omitting features/shells/components)
+ * - `<docsDir>/features/FEAT-XX.json`
+ * - `<docsDir>/components/CMP-XX.json`
+ * - `<docsDir>/shells/SHL-XX.json`
+ */
+export function serializeSplitProjectFiles(
+  project: SlothSpecsProject,
+  options?: { baseUrl?: string; docsDir?: string },
+): ExportFile[] {
+  const baseUrl = normalizeSpecAppUrl(options?.baseUrl ?? project.specAppUrl);
+  const docsDir = normalizeDocsDir(options?.docsDir ?? project.docsDir);
+  const { designSystem, features, shells, components, ...rest } = project;
+  const canonicalDesignSystem = designSystem
+    ? {
+        ...designSystem,
+        assets: designSystem.assets.map((asset) => {
+          const { dataUrl, ...assetMeta } = asset;
+          return {
+            ...assetMeta,
+            assetPath:
+              dataUrl || !asset.assetPath?.trim()
+                ? assetPathForDocsDir(assetExportFilename(asset), docsDir)
+                : asset.assetPath.trim(),
+          };
+        }),
+      }
+    : undefined;
+
+  const manifest: Record<string, unknown> = {
+    $schema: `${baseUrl}/schema/v${CURRENT_SCHEMA_VERSION}.json`,
+    ...rest,
+    layout: 'split',
+    ...(docsDir !== DEFAULT_DOCS_DIR ? { docsDir } : {}),
+    ...(canonicalDesignSystem ? { designSystem: canonicalDesignSystem } : {}),
+  };
+
+  const out: ExportFile[] = [
+    {
+      path: specPathForDocsDir(docsDir),
+      content: stableJsonStringify(manifest),
+      kind: 'json',
+    },
+  ];
+
+  features.forEach((feat, idx) => {
+    const cleanFeat = {
+      ...feat,
+      kind: feat.kind ?? 'ui',
+      status: feat.status ?? 'open',
+      sortOrder: idx,
+      requirements: feat.requirements.map((r) => {
+        const rc = { ...r, status: r.status ?? 'open' };
+        if (!rc.replacedBy || rc.replacedBy.length === 0) delete rc.replacedBy;
+        return rc;
+      }),
+    };
+    if (!cleanFeat.replacedBy || cleanFeat.replacedBy.length === 0) delete cleanFeat.replacedBy;
+    out.push({
+      path: `${docsDir}/features/${feat.id}.json`,
+      content: stableJsonStringify(cleanFeat),
+      kind: 'json',
+    });
+  });
+
+  components.forEach((cmp, idx) => {
+    const cleanCmp = {
+      ...cmp,
+      status: cmp.status ?? 'open',
+      sortOrder: idx,
+    };
+    if (!cleanCmp.replacedBy || cleanCmp.replacedBy.length === 0) delete cleanCmp.replacedBy;
+    out.push({
+      path: `${docsDir}/components/${cmp.id}.json`,
+      content: stableJsonStringify(cleanCmp),
+      kind: 'json',
+    });
+  });
+
+  shells.forEach((shl, idx) => {
+    const cleanShl = {
+      ...shl,
+      status: shl.status ?? 'open',
+      sortOrder: idx,
+    };
+    if (!cleanShl.replacedBy || cleanShl.replacedBy.length === 0) delete cleanShl.replacedBy;
+    out.push({
+      path: `${docsDir}/shells/${shl.id}.json`,
+      content: stableJsonStringify(cleanShl),
+      kind: 'json',
+    });
+  });
+
+  return out;
 }
 
 export function generateWikiFiles(
@@ -1209,7 +1415,13 @@ export function generateWikiFiles(
   for (const asset of project.designSystem?.assets ?? []) {
     if (!asset.dataUrl) continue;
     const fname = assetExportFilename(asset);
-    if (asset.mimeType === 'image/svg+xml' || fname.endsWith('.svg')) {
+    if (isHtmlAsset(asset)) {
+      files.push({
+        path: assetPathForDocsDir(fname, docsDir),
+        content: decodeHtmlAssetContent(asset),
+        kind: 'html',
+      });
+    } else if (asset.mimeType === 'image/svg+xml' || fname.endsWith('.svg')) {
       const svgText = new TextDecoder().decode(dataUrlToBytes(asset.dataUrl));
       files.push({
         path: assetPathForDocsDir(fname, docsDir),
@@ -1233,11 +1445,7 @@ export function generateWikiFiles(
   });
 
   if (includeCanonicalJson) {
-    files.push({
-      path: specPathForDocsDir(docsDir),
-      content: serializeCanonicalProjectJson(project, { baseUrl, docsDir }),
-      kind: 'json',
-    });
+    files.push(...serializeSplitProjectFiles(project, { baseUrl, docsDir }));
   }
 
   return files;

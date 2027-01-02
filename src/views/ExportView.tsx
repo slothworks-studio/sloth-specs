@@ -6,6 +6,7 @@ import {
   Code2,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   FileCode,
   FileJson,
@@ -55,7 +56,12 @@ function groupWikiFiles(files: ExportFile[]): FileGroup[] {
   for (const f of files) {
     if (f.path === 'AGENTS.md') {
       groups.Root.push(f);
-    } else if (f.path === 'sloth-specs.json' || f.path.endsWith('/sloth-specs.json')) {
+    } else if (
+      f.path === 'sloth-specs.json' ||
+      f.path.endsWith('/sloth-specs.json') ||
+      (f.kind === 'json' &&
+        (f.path.includes('/features/') || f.path.includes('/components/') || f.path.includes('/shells/')))
+    ) {
       groups['Canonical Spec'].push(f);
     } else if (f.path.includes('/features/')) {
       groups.Features.push(f);
@@ -446,7 +452,7 @@ export const ExportView: React.FC = () => {
                         : 'border-transparent hover:bg-slate-500/10 qs-muted'
                     }`}
                   >
-                    {file.kind === 'svg' ? (
+                    {file.kind === 'svg' || file.kind === 'html' ? (
                       <FileCode className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                     ) : file.kind === 'json' ? (
                       <FileJson className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -500,7 +506,7 @@ export const ExportView: React.FC = () => {
               <span className="text-[11px] font-mono qs-muted hidden sm:inline">
                 {selectedFile.content.length.toLocaleString()} chars
               </span>
-              {selectedFile.kind === 'markdown' && (
+              {(selectedFile.kind === 'markdown' || selectedFile.kind === 'html') && (
                 <div className="inline-flex rounded-lg border qs-border-subtle overflow-hidden">
                   <button
                     type="button"
@@ -527,6 +533,21 @@ export const ExportView: React.FC = () => {
                     Raw
                   </button>
                 </div>
+              )}
+              {selectedFile.kind === 'html' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const blob = new Blob([selectedFile.content], { type: 'text/html;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    window.open(url, '_blank', 'noopener,noreferrer');
+                    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                  }}
+                  className="qs-btn !py-1 !px-2 !text-[11px]"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  Open in New Tab
+                </button>
               )}
               {selectedFile.kind === 'svg' && (
                 <button
@@ -558,6 +579,14 @@ export const ExportView: React.FC = () => {
                 data-testid="export-svg-preview"
                 className="w-full max-w-5xl overflow-auto [&_svg]:block [&_svg]:max-w-full [&_svg]:h-auto [&_svg]:bg-white [&_svg]:rounded-lg [&_svg]:shadow-xl [&_svg]:p-2 [&_svg]:border [&_svg]:border-slate-300/60 [&_svg:not([width])]:w-full"
                 dangerouslySetInnerHTML={{ __html: selectedFile.content }}
+              />
+            ) : selectedFile.kind === 'html' && docMode === 'preview' ? (
+              <iframe
+                sandbox="allow-scripts"
+                srcDoc={selectedFile.content}
+                title={selectedFile.path}
+                data-testid="export-html-preview"
+                className="w-full h-[70vh] max-w-5xl rounded-lg border qs-border shadow-xl bg-white"
               />
             ) : selectedFile.kind === 'markdown' && docMode === 'preview' ? (
               <WikiDocPreview

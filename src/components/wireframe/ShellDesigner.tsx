@@ -1,7 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Pencil, Trash2 } from 'lucide-react';
+import { Code2, Plus, Pencil, Trash2 } from 'lucide-react';
 import { useProjectStore } from '../../store/ProjectStoreContext';
-import type { GridDensity, GridRect, NavRule, ShellArea } from '../../model/types';
+import {
+  SPEC_STATUSES,
+  type GridDensity,
+  type GridRect,
+  type NavRule,
+  type ShellArea,
+  type SpecStatus,
+} from '../../model/types';
+import { SPEC_STATUS_META } from '../../model/statusMeta';
+import { isHtmlAsset } from '../../engine/designSystem';
 import { clampItemsToDensity, DENSITY_ORDER, findOpenSlot, GRID_DIMS } from '../../model/grid';
 import { nextId } from '../../model/ids';
 import { SquareGridCanvas } from './SquareGridCanvas';
@@ -20,7 +29,7 @@ import { arrayMove, DragHandle, usePointerReorder } from '../common/usePointerRe
 import type { DesignAsset } from '../../model/types';
 
 export const ShellDesigner: React.FC = () => {
-  const { project, updateProject, selectedIds, setSelectedId } = useProjectStore();
+  const { project, updateProject, selectedIds, setSelectedId, jumpToEntity } = useProjectStore();
   const [selectedAreaId, setSelectedAreaId] = useState<string | null>(selectedIds.highlightAreaId);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [lightboxAsset, setLightboxAsset] = useState<DesignAsset | null>(null);
@@ -59,6 +68,14 @@ export const ShellDesigner: React.FC = () => {
     () => (project.designSystem?.assets ?? []).map((a) => ({ id: a.id, label: a.title })),
     [project.designSystem?.assets],
   );
+  const replacementOptions: LinkOption[] = useMemo(
+    () => [
+      ...project.shells.map((s) => ({ id: s.id, label: s.title })),
+      ...project.components.map((c) => ({ id: c.id, label: c.title })),
+      ...project.features.map((f) => ({ id: f.id, label: f.title })),
+    ],
+    [project.shells, project.components, project.features],
+  );
   const linkedAssets = useMemo(() => {
     const map = new Map((project.designSystem?.assets ?? []).map((a) => [a.id, a]));
     return (selectedShell?.assetIds ?? [])
@@ -80,6 +97,7 @@ export const ShellDesigner: React.FC = () => {
             id,
             title: 'New Shell',
             description: '',
+            status: 'open',
             density: 'md',
             areas: [],
             navRules: [],
@@ -260,6 +278,8 @@ export const ShellDesigner: React.FC = () => {
           ) : (
             project.shells.map((shl) => {
               const active = selectedShell?.id === shl.id;
+              const sStatus: SpecStatus = shl.status ?? 'open';
+              const isSup = sStatus === 'superseded';
               return (
                 <button
                   key={shl.id}
@@ -270,13 +290,20 @@ export const ShellDesigner: React.FC = () => {
                   }}
                   className={`text-left rounded-lg px-2.5 py-2 border shrink-0 xl:shrink xl:w-full transition-colors cursor-pointer ${
                     active ? 'bg-sky-500/15 border-sky-500/40' : 'border-transparent hover:bg-slate-500/10'
-                  }`}
+                  } ${sStatus === 'deferred' || isSup ? 'opacity-75' : ''}`}
                 >
                   <div className="flex items-center justify-between gap-2 min-w-0">
-                    <span className="text-xs font-semibold truncate">{shl.title}</span>
+                    <span className={`text-xs font-semibold truncate ${isSup ? 'line-through' : ''}`}>{shl.title}</span>
                     <span className="text-[10px] font-mono qs-muted uppercase shrink-0">{shl.density}</span>
                   </div>
-                  <div className="text-[10px] font-mono qs-muted mt-0.5">{shl.id}</div>
+                  <div className="flex items-center justify-between gap-1 text-[10px] font-mono qs-muted mt-0.5">
+                    <span className={isSup ? 'line-through' : ''}>{shl.id}</span>
+                    {sStatus !== 'open' && (
+                      <span className="px-1 rounded border qs-border-subtle font-sans text-[9px]">
+                        {SPEC_STATUS_META[sStatus].shortLabel}
+                      </span>
+                    )}
+                  </div>
                 </button>
               );
             })
@@ -312,6 +339,24 @@ export const ShellDesigner: React.FC = () => {
                   className="qs-input !w-auto min-w-[180px] font-semibold"
                 />
                 <EntityBadge id={selectedShell.id} idOnly size="sm" />
+                <Select
+                  ariaLabel="Shell status"
+                  size="xs"
+                  value={selectedShell.status ?? 'open'}
+                  onChange={(val) =>
+                    updateProject((prev) => ({
+                      ...prev,
+                      shells: prev.shells.map((s) =>
+                        s.id === selectedShell.id ? { ...s, status: val as SpecStatus } : s,
+                      ),
+                    }))
+                  }
+                  options={SPEC_STATUSES.map((s) => ({
+                    value: s,
+                    label: SPEC_STATUS_META[s].label,
+                  }))}
+                  className="!w-auto min-w-[118px] min-h-[34px]"
+                />
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -351,6 +396,34 @@ export const ShellDesigner: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {selectedShell.status === 'superseded' && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 space-y-2">
+                <MultiLinkPicker
+                  label="Replaced by (required for superseded)"
+                  selectedIds={selectedShell.replacedBy ?? []}
+                  options={replacementOptions.filter((o) => o.id !== selectedShell.id)}
+                  placeholder="Pick replacement ID"
+                  onChange={(ids) =>
+                    updateProject((prev) => ({
+                      ...prev,
+                      shells: prev.shells.map((s) =>
+                        s.id === selectedShell.id
+                          ? { ...s, replacedBy: ids.length > 0 ? ids : undefined }
+                          : s,
+                      ),
+                    }))
+                  }
+                />
+                {(selectedShell.replacedBy ?? []).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {(selectedShell.replacedBy ?? []).map((id) => (
+                      <EntityBadge key={id} id={id} onClick={() => jumpToEntity(id)} />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <SquareGridCanvas
               density={selectedShell.density}
@@ -452,11 +525,18 @@ export const ShellDesigner: React.FC = () => {
                         onClick={() => setLightboxAsset(asset)}
                         className="group rounded-lg border qs-border overflow-hidden bg-slate-900/20 hover:border-fuchsia-400 transition-colors cursor-pointer text-left w-28"
                       >
-                        <img
-                          src={asset.dataUrl}
-                          alt={asset.title}
-                          className="w-full h-16 object-cover bg-slate-950/40"
-                        />
+                        {isHtmlAsset(asset) ? (
+                          <div className="w-full h-16 bg-cyan-950/60 flex flex-col items-center justify-center gap-1 text-cyan-300">
+                            <Code2 className="w-4 h-4" />
+                            <span className="text-[9px] font-semibold uppercase tracking-wide">HTML Proto</span>
+                          </div>
+                        ) : (
+                          <img
+                            src={asset.dataUrl}
+                            alt={asset.title}
+                            className="w-full h-16 object-cover bg-slate-950/40"
+                          />
+                        )}
                         <div className="px-1.5 py-1 text-[10px] truncate font-medium">
                           {asset.title}
                         </div>

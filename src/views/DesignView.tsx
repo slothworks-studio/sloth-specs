@@ -23,13 +23,15 @@ import {
   type DesignTab,
   type DesignToken,
 } from '../model/types';
-import { nextId, slugify } from '../model/ids';
+import { assetPathForDocsDir, nextId, slugify } from '../model/ids';
 import {
   assetExportFilename,
   computeContrastRatio,
   contrastGrade,
+  decodeHtmlAssetContent,
   formatByteSize,
   generateDesignSystemCss,
+  isHtmlAsset,
   processUploadedAssetFile,
 } from '../engine/designSystem';
 import { EntityBadge } from '../components/common/EntityBadge';
@@ -222,10 +224,13 @@ export const DesignView: React.FC = () => {
   // --- Asset upload helpers ---
   const handleFiles = async (fileList: FileList | File[]) => {
     const files = Array.from(fileList).filter(
-      (f) => f.type.startsWith('image/') || /\.(svg|png|jpe?g|webp|gif)$/i.test(f.name),
+      (f) =>
+        f.type.startsWith('image/') ||
+        f.type === 'text/html' ||
+        /\.(svg|png|jpe?g|webp|gif|html?)$/i.test(f.name),
     );
     if (files.length === 0) {
-      pushToast('No supported image files selected (.svg, .png, .jpg, .webp, .gif)', 'warning');
+      pushToast('No supported files selected (.svg, .png, .jpg, .webp, .gif, .html)', 'warning');
       return;
     }
     try {
@@ -237,11 +242,12 @@ export const DesignView: React.FC = () => {
         const added: DesignAsset[] = processed.map((p) => {
           const next = nextId(c, 'AST');
           c = next.counters;
-          const ext = p.filename.split('.').pop()?.toLowerCase() ?? 'png';
+          const html = isHtmlAsset(p);
+          const ext = html ? 'html' : (p.filename.split('.').pop()?.toLowerCase() ?? 'png');
           return {
             id: next.id,
             title: p.title,
-            kind: 'Mockup',
+            kind: html ? 'Prototype' : 'Mockup',
             filename: `${next.id}-${slugify(p.title)}.${ext}`,
             mimeType: p.mimeType,
             dataUrl: p.dataUrl,
@@ -876,7 +882,7 @@ export const DesignView: React.FC = () => {
               <div>
                 <h2 className="text-base font-bold">Reference Assets ({ds.assets.length})</h2>
                 <p className="text-xs qs-muted">
-                  Upload SVG, PNG, JPG, WebP, or GIF mockups here, then link them to Shells, Components, or Design Rules.
+                  Upload SVG, PNG, JPG, WebP, GIF mockups, or interactive <code className="font-mono">.html</code> prototypes here, then link them to Shells, Components, or Design Rules.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3">
@@ -892,7 +898,7 @@ export const DesignView: React.FC = () => {
                   ref={fileInputRef}
                   type="file"
                   multiple
-                  accept=".svg,.png,.jpg,.jpeg,.webp,.gif,image/*"
+                  accept=".svg,.png,.jpg,.jpeg,.webp,.gif,.html,.htm,image/*,text/html"
                   className="hidden"
                   onChange={(e) => {
                     if (e.target.files) handleFiles(e.target.files);
@@ -929,7 +935,7 @@ export const DesignView: React.FC = () => {
                   : 'qs-border qs-muted hover:border-cyan-400'
               }`}
             >
-              Drop SVG, PNG, JPG, WebP, or GIF files here — or click to browse. Saved offline inside your project and exported cleanly to <code className="font-mono">docs/assets/</code>.
+              Drop SVG, PNG, JPG, WebP, GIF, or HTML Prototype files here — or click to browse. Saved offline inside your project and exported cleanly to <code className="font-mono">{assetPathForDocsDir('...', project.docsDir)}</code>.
             </div>
 
             {ds.assets.length === 0 ? (
@@ -940,19 +946,36 @@ export const DesignView: React.FC = () => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {ds.assets.map((asset) => {
                   const isLarge = asset.byteSize > 2 * 1024 * 1024;
+                  const htmlAsset = isHtmlAsset(asset);
                   return (
                     <article key={asset.id} data-entity-target={asset.id} className="qs-panel rounded-xl p-4 space-y-3 min-w-0">
                       <button
                         type="button"
                         data-asset-thumb={asset.id}
                         onClick={() => setLightboxAsset(asset)}
-                        className="w-full h-44 rounded-lg border qs-border overflow-hidden qs-blueprint-bg flex items-center justify-center cursor-pointer hover:border-fuchsia-400 transition-colors"
+                        className="relative w-full h-44 rounded-lg border qs-border overflow-hidden qs-blueprint-bg flex items-center justify-center cursor-pointer hover:border-fuchsia-400 transition-colors"
                       >
-                        <img
-                          src={asset.dataUrl}
-                          alt={asset.title}
-                          className="max-w-full max-h-full object-contain"
-                        />
+                        {htmlAsset ? (
+                          <>
+                            <iframe
+                              sandbox="allow-scripts"
+                              srcDoc={decodeHtmlAssetContent(asset)}
+                              title={asset.title}
+                              tabIndex={-1}
+                              className="w-[200%] h-[200%] origin-top-left scale-50 pointer-events-none bg-white border-0 absolute top-0 left-0"
+                            />
+                            <span className="relative z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-900/85 text-cyan-200 border border-cyan-400/50 text-[11px] font-semibold shadow">
+                              <Code2 className="w-3.5 h-3.5" />
+                              HTML Prototype — Click to Preview
+                            </span>
+                          </>
+                        ) : (
+                          <img
+                            src={asset.dataUrl}
+                            alt={asset.title}
+                            className="max-w-full max-h-full object-contain"
+                          />
+                        )}
                       </button>
 
                       <div className="flex items-center justify-between gap-2">
@@ -1017,7 +1040,7 @@ export const DesignView: React.FC = () => {
                       </div>
 
                       <div className="text-[10px] font-mono qs-muted truncate">
-                        export: docs/assets/{assetExportFilename(asset)}
+                        export: {assetPathForDocsDir(assetExportFilename(asset), project.docsDir)}
                       </div>
 
                       <MentionInput

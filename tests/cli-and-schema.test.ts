@@ -29,15 +29,19 @@ afterEach(() => {
 });
 
 describe('JSON Schema generation', () => {
-  it('emits valid Draft 2020-12 schemas for docs/sloth-specs.json v5 and work-queue-v1.json', () => {
+  it('emits valid Draft 2020-12 schemas for docs/sloth-specs.json v6 and work-queue-v1.json', () => {
     const specSchema = buildSlothSpecsJsonSchema() as Record<string, unknown>;
     expect(specSchema.$schema).toBe('https://json-schema.org/draft/2020-12/schema');
-    expect(specSchema.$id).toBe('https://specs.slothworks.studio/schema/v5.json');
+    expect(specSchema.$id).toBe('https://specs.slothworks.studio/schema/v6.json');
     expect(specSchema.title).toBe('SlothSpecsProject');
     const props = specSchema.properties as Record<string, unknown>;
-    expect((props.schemaVersion as Record<string, unknown>).const).toBe(5);
+    const defs = specSchema.$defs as Record<string, unknown>;
+    expect((props.schemaVersion as Record<string, unknown>).const).toBe(6);
+    expect(props.layout).toBeDefined();
     expect(props.docsDir).toBeDefined();
     expect(props.$schema).toBeDefined();
+    expect(defs.SpecStatus).toBeDefined();
+    expect(defs.FeatureKind).toBeDefined();
 
     const wqSchema = buildWorkQueueJsonSchema() as Record<string, unknown>;
     expect(wqSchema.$id).toBe('https://specs.slothworks.studio/schema/work-queue-v1.json');
@@ -46,7 +50,7 @@ describe('JSON Schema generation', () => {
 });
 
 describe('CLI validate & sync commands', () => {
-  it('validates a synced repo, catches counter drift, missing assets, broken refs, and --strict warnings', async () => {
+  it('validates a split repo (counter drift = warning), catches missing assets & broken refs, and enforces --strict', async () => {
     const dir = makeTempDir();
     const sample = createSampleProject();
     await syncProjectToFolder(createNodeDirHandle(dir), sample);
@@ -55,6 +59,7 @@ describe('CLI validate & sync commands', () => {
     const okRes = await runValidateCommand(dir);
     expect(okRes.ok).toBe(true);
     expect(okRes.exitCode).toBe(0);
+    expect(okRes.isSplitLayout).toBe(true);
     expect(okRes.auditErrors).toHaveLength(0);
     expect(okRes.auditWarnings).toHaveLength(1);
     expect(okRes.counterDrifts).toHaveLength(0);
@@ -84,11 +89,25 @@ describe('CLI validate & sync commands', () => {
     const withWq = await runValidateCommand(dir);
     expect(withWq.workQueue).toMatchObject({ present: true, valid: true, itemCount: 1 });
 
-    // Counter drift + broken reference + missing asset all fail validate
+    // In split layout, lagging counters alone are a WARNING (exitCode 0 unless --strict)
     const specFile = path.join(dir, CANONICAL_SPEC_PATH);
+    const feat1File = path.join(dir, 'docs/features/FEAT-01.json');
     const json = JSON.parse(fs.readFileSync(specFile, 'utf8'));
     json.counters.FEAT = 1;
-    json.features[0].description += ' @SCH-99';
+    fs.writeFileSync(specFile, JSON.stringify(json, null, 2), 'utf8');
+    const driftOnlyRes = await runValidateCommand(dir);
+    expect(driftOnlyRes.ok).toBe(true);
+    expect(driftOnlyRes.exitCode).toBe(0);
+    expect(driftOnlyRes.counterDriftSeverity).toBe('warning');
+    expect(driftOnlyRes.counterDrifts.some((d) => d.key === 'FEAT' && d.expectedMin === 4)).toBe(true);
+    const driftStrictRes = await runValidateCommand(dir, { strict: true });
+    expect(driftStrictRes.ok).toBe(false);
+
+    // Broken reference + missing asset + superseded without replacedBy all fail validate
+    const feat1 = JSON.parse(fs.readFileSync(feat1File, 'utf8'));
+    feat1.description += ' @SCH-99';
+    feat1.status = 'superseded';
+    fs.writeFileSync(feat1File, JSON.stringify(feat1, null, 2), 'utf8');
     json.designSystem.assets.push({
       id: 'AST-02',
       title: 'Missing',
@@ -103,9 +122,9 @@ describe('CLI validate & sync commands', () => {
     const badRes = await runValidateCommand(dir);
     expect(badRes.ok).toBe(false);
     expect(badRes.exitCode).toBe(1);
-    expect(badRes.counterDrifts.some((d) => d.key === 'FEAT' && d.expectedMin === 4)).toBe(true);
     expect(badRes.missingAssets.some((a) => a.includes('AST-02'))).toBe(true);
     expect(badRes.auditErrors.some((e) => e.targetId === 'SCH-99')).toBe(true);
+    expect(badRes.auditErrors.some((e) => e.rule === 'missing_replacement' && e.entityId === 'FEAT-01')).toBe(true);
 
     // Invalid local work queue also fails validate
     fs.writeFileSync(path.join(dir, LOCAL_WORK_QUEUE_PATH), '{"bad": true}', 'utf8');
@@ -119,14 +138,16 @@ describe('CLI validate & sync commands', () => {
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# Team Rules\n- Always run cargo fmt.\n', 'utf8');
     await syncProjectToFolder(createNodeDirHandle(dir), sample);
 
-    // Edit canonical JSON directly: flip REQ-03.1 to done, REQ-03.3 to deferred, lower counter
+    // Edit split JSON directly: flip REQ-03.1 to done, REQ-03.3 to deferred, lower counter in manifest
     const specFile = path.join(dir, CANONICAL_SPEC_PATH);
+    const feat3File = path.join(dir, 'docs/features/FEAT-03.json');
     const json = JSON.parse(fs.readFileSync(specFile, 'utf8'));
-    const feat3 = json.features.find((f: { id: string }) => f.id === 'FEAT-03');
-    feat3.requirements[0].status = 'done';
-    feat3.requirements[2].status = 'deferred';
     json.counters.FEAT = 1;
     fs.writeFileSync(specFile, JSON.stringify(json, null, 2), 'utf8');
+    const feat3 = JSON.parse(fs.readFileSync(feat3File, 'utf8'));
+    feat3.requirements[0].status = 'done';
+    feat3.requirements[2].status = 'deferred';
+    fs.writeFileSync(feat3File, JSON.stringify(feat3, null, 2), 'utf8');
 
     // Dry-run reports pending writes without modifying FEAT-03 markdown
     const dryRes = await runSyncCommand(dir, { dryRun: true, strict: true });

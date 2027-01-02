@@ -113,15 +113,20 @@ describe('Folder sync engine & Eject (in-memory directory handle)', () => {
     const repo = createMemoryDirHandle('rustcalc-repo');
     repo.seedTextFile('AGENTS.md', '# My Custom Rules\n- Run tests before commit.\n');
     repo.seedTextFile('docs/features/FEAT-99-stale.md', `${SLOTH_SPECS_GENERATED_MARKER}\n# Old feature\n`);
+    repo.seedTextFile('docs/features/FEAT-99.json', '{"id":"FEAT-99"}\n');
 
     const sample = createSampleProject();
     const first = await syncProjectToFolder(repo, sample);
     expect(first.writtenCount).toBeGreaterThan(10);
-    expect(first.removedCount).toBe(1);
+    expect(first.removedCount).toBe(2);
 
     const files1 = repo.dumpTextFiles();
     expect(files1[CANONICAL_SPEC_PATH]).toBeDefined();
+    expect(files1['docs/features/FEAT-01.json']).toBeDefined();
+    expect(files1['docs/components/CMP-01.json']).toBeDefined();
+    expect(files1['docs/shells/SHL-01.json']).toBeDefined();
     expect(files1['docs/features/FEAT-99-stale.md']).toBeUndefined();
+    expect(files1['docs/features/FEAT-99.json']).toBeUndefined();
     expect(files1['AGENTS.md']).toContain('# My Custom Rules');
     expect(files1['AGENTS.md']).toContain(SLOTH_SPECS_START);
 
@@ -145,18 +150,25 @@ describe('Folder sync engine & Eject (in-memory directory handle)', () => {
     const reloaded = await readProjectFromFolder(repo);
     expect(reloaded.ok).toBe(true);
     if (reloaded.ok && reloaded.exists) {
+      expect(reloaded.isSplitLayout).toBe(true);
       expect(reloaded.project.scripts?.some((s) => s.id === 'SCR-09')).toBe(true);
+      expect(reloaded.project.features).toHaveLength(sample.features.length);
+      expect(reloaded.project.components).toHaveLength(sample.components.length);
+      expect(reloaded.project.shells).toHaveLength(sample.shells.length);
       expect(reloaded.project.counters.SCR).toBe(9);
       expect(reloaded.migrated).toBe(true);
       // Clean re-migration after repair is a no-op
       expect(migrateProject(reloaded.project).migrated).toBe(false);
     }
 
-    // Eject (detach strategy) removes docs/sloth-specs.json, strips markers, preserves custom rules & docs
+    // Eject (detach strategy) removes split JSON files, strips markers, preserves custom rules & docs
     const ejectRes = await ejectSlothSpecsFromFolder(repo, sample, 'detach');
     expect(ejectRes.removedJson).toBe(true);
     const afterEject = repo.dumpTextFiles();
     expect(afterEject[CANONICAL_SPEC_PATH]).toBeUndefined();
+    expect(afterEject['docs/features/FEAT-01.json']).toBeUndefined();
+    expect(afterEject['docs/components/CMP-01.json']).toBeUndefined();
+    expect(afterEject['docs/shells/SHL-01.json']).toBeUndefined();
     expect(afterEject['AGENTS.md']).toContain('# My Custom Rules');
     expect(afterEject['AGENTS.md']).not.toContain(SLOTH_SPECS_START);
     expect(afterEject['AGENTS.md']).not.toContain('docs/sloth-specs.json');
@@ -204,20 +216,32 @@ describe('Folder sync engine & Eject (in-memory directory handle)', () => {
     expect(repo.dumpTextFiles()['docs/architecture.md']).toContain('Do NOT overwrite me.');
   });
 
-  it('re-hydrates externalized SVG and binary PNG assets from docs/assets/ without reload loops', async () => {
+  it('re-hydrates externalized SVG, binary PNG, and HTML Prototype assets from docs/assets/ without reload loops', async () => {
     const repo = createMemoryDirHandle('asset-repo');
     const sample = createSampleProject();
     const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
-    sample.counters.AST = 2;
-    sample.designSystem!.assets.push({
-      id: 'AST-02',
-      title: 'Binary Mockup',
-      kind: 'Screenshot',
-      filename: 'mockup.png',
-      mimeType: 'image/png',
-      dataUrl: `data:image/png;base64,${Buffer.from(pngBytes).toString('base64')}`,
-      byteSize: pngBytes.byteLength,
-    });
+    const htmlText = '<!doctype html><html><body>Proto</body></html>';
+    sample.counters.AST = 3;
+    sample.designSystem!.assets.push(
+      {
+        id: 'AST-02',
+        title: 'Binary Mockup',
+        kind: 'Screenshot',
+        filename: 'mockup.png',
+        mimeType: 'image/png',
+        dataUrl: `data:image/png;base64,${Buffer.from(pngBytes).toString('base64')}`,
+        byteSize: pngBytes.byteLength,
+      },
+      {
+        id: 'AST-03',
+        title: 'Interactive Proto',
+        kind: 'Prototype',
+        filename: 'proto.html',
+        mimeType: 'text/html',
+        dataUrl: `data:text/html;charset=utf-8,${encodeURIComponent(htmlText)}`,
+        byteSize: htmlText.length,
+      },
+    );
     await syncProjectToFolder(repo, sample);
 
     const diskFiles = repo.dumpTextFiles();
@@ -228,14 +252,36 @@ describe('Folder sync engine & Eject (in-memory directory handle)', () => {
     expect(diskJson.designSystem.assets[0].assetPath).toBe('docs/assets/AST-01-calculator-layout-mockup.svg');
     expect(diskJson.designSystem.assets[1].dataUrl).toBeUndefined();
     expect(diskJson.designSystem.assets[1].assetPath).toBe('docs/assets/AST-02-binary-mockup.png');
+    expect(diskJson.designSystem.assets[2].dataUrl).toBeUndefined();
+    expect(diskJson.designSystem.assets[2].assetPath).toBe('docs/assets/AST-03-interactive-proto.html');
+    expect(diskFiles['docs/assets/AST-03-interactive-proto.html']).toBe(htmlText);
 
     const reloaded = await readProjectFromFolder(repo);
     expect(reloaded.ok).toBe(true);
     if (reloaded.ok && reloaded.exists) {
       expect(reloaded.project.designSystem?.assets[0].dataUrl).toContain('data:image/svg+xml');
       expect(reloaded.project.designSystem?.assets[1].dataUrl).toContain('data:image/png;base64,');
+      expect(reloaded.project.designSystem?.assets[2].dataUrl).toContain('data:text/html;charset=utf-8,');
       // Canonical serialization matches identically between memory & hydrated disk copy
       expect(serializeCanonicalProjectJson(reloaded.project)).toBe(serializeCanonicalProjectJson(sample));
+    }
+  });
+
+  it('keeps reading legacy single-file v5 docs/sloth-specs.json and auto-migrates to split layout on sync', async () => {
+    const repo = createMemoryDirHandle('legacy-single');
+    const sample = createSampleProject();
+    const legacySingle = { ...sample, schemaVersion: 5 };
+    repo.seedTextFile(CANONICAL_SPEC_PATH, JSON.stringify(legacySingle, null, 2));
+
+    const read = await readProjectFromFolder(repo);
+    expect(read.ok).toBe(true);
+    if (read.ok && read.exists) {
+      expect(read.isSplitLayout).toBe(false);
+      expect(read.fromVersion).toBe(5);
+      expect(read.project.schemaVersion).toBe(6);
+      await syncProjectToFolder(repo, read.project);
+      const after = await readProjectFromFolder(repo);
+      expect(after.ok && after.exists && after.isSplitLayout).toBe(true);
     }
   });
 

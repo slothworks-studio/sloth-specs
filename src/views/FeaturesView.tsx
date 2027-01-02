@@ -1,7 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Plus, Tag, Trash2, X } from 'lucide-react';
 import { useProjectStore } from '../store/ProjectStoreContext';
-import type { FeatureDef, RequirementStatus } from '../model/types';
+import {
+  FEATURE_KINDS,
+  SPEC_STATUSES,
+  type FeatureDef,
+  type FeatureKind,
+  type SpecStatus,
+} from '../model/types';
+import {
+  FEATURE_KIND_META,
+  nextCycleStatus,
+  SPEC_STATUS_META,
+} from '../model/statusMeta';
 import { nextId, nextReqId } from '../model/ids';
 import { EntityBadge } from '../components/common/EntityBadge';
 import { CopyLinkButton } from '../components/common/CopyLinkButton';
@@ -37,40 +48,81 @@ const PRIORITY_META: Record<FeatureDef['priority'], { label: string; style: stri
   },
 };
 
-const REQ_STATUS_ORDER: ReadonlyArray<RequirementStatus> = ['open', 'done', 'deferred'];
+const STATUS_STYLE: Record<SpecStatus, string> = {
+  proposed: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/40',
+  open: 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/40',
+  done: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40',
+  deferred: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40',
+  superseded: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/40',
+};
 
-function nextReqStatus(current?: RequirementStatus): RequirementStatus {
-  const idx = REQ_STATUS_ORDER.indexOf(current ?? 'open');
-  return REQ_STATUS_ORDER[(idx + 1) % REQ_STATUS_ORDER.length];
-}
-
-const REQ_STATUS_META: Record<RequirementStatus, { label: string; style: string }> = {
-  open: {
-    label: 'Open',
-    style: 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/40',
-  },
-  done: {
-    label: 'Done',
-    style: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40',
-  },
-  deferred: {
-    label: 'Deferred',
-    style: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40',
-  },
+const KIND_STYLE: Record<FeatureKind, string> = {
+  ui: 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/30',
+  library: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/40',
+  concept: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/40',
 };
 
 export const FeaturesView: React.FC = () => {
-  const { project, updateProject, selectedIds, setSelectedId } = useProjectStore();
+  const { project, updateProject, selectedIds, setSelectedId, jumpToEntity } = useProjectStore();
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [globalTagFilter, setGlobalTagFilter] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState<string>('__ALL__');
   const [groupByTag, setGroupByTag] = useState(false);
   const [newTagInput, setNewTagInput] = useState('');
   const [descDrawerOpen, setDescDrawerOpen] = useState(false);
 
-  const selected = useMemo(
-    () => project.features.find((f) => f.id === selectedIds.featureId) ?? project.features[0] ?? null,
-    [project.features, selectedIds.featureId],
+  const allGlobalTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of project.features) {
+      for (const r of f.requirements) {
+        for (const t of r.tags ?? []) {
+          if (t.trim()) set.add(t.trim());
+        }
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [project.features]);
+
+  const featureHasGlobalTag = (feat: FeatureDef, tag: string | null) =>
+    !tag || feat.requirements.some((r) => (r.tags ?? []).includes(tag));
+
+  const filteredFeatures = useMemo(
+    () =>
+      globalTagFilter
+        ? project.features.filter((f) => featureHasGlobalTag(f, globalTagFilter))
+        : project.features,
+    [project.features, globalTagFilter],
   );
+
+  const selected = useMemo(
+    () =>
+      filteredFeatures.find((f) => f.id === selectedIds.featureId) ??
+      project.features.find((f) => f.id === selectedIds.featureId) ??
+      filteredFeatures[0] ??
+      project.features[0] ??
+      null,
+    [filteredFeatures, project.features, selectedIds.featureId],
+  );
+
+  const isSelectedFeaturePackaged = useMemo(
+    () => (selected ? project.modules.some((m) => m.featureIds.includes(selected.id)) : false),
+    [project.modules, selected],
+  );
+
+  const replacementOptions: LinkOption[] = useMemo(() => {
+    const out: LinkOption[] = [];
+    for (const f of project.features) {
+      out.push({ id: f.id, label: f.title });
+      for (const r of f.requirements) {
+        out.push({ id: r.id, label: r.text.slice(0, 48) || f.title });
+      }
+    }
+    for (const s of project.shells) out.push({ id: s.id, label: s.title });
+    for (const c of project.components) out.push({ id: c.id, label: c.title });
+    for (const m of project.modules) out.push({ id: m.id, label: m.title });
+    for (const d of project.pages ?? []) out.push({ id: d.id, label: d.title || d.id });
+    return out;
+  }, [project.features, project.shells, project.components, project.modules, project.pages]);
 
   const selectedReq = useMemo(() => {
     if (!selected || !selectedIds.highlightReqId) return null;
@@ -84,17 +136,17 @@ export const FeaturesView: React.FC = () => {
 
   // Organize left-rail feature list: top-level roots with optional 1-level nested children
   const orderedFeatureTree = useMemo(() => {
-    const featIds = new Set(project.features.map((f) => f.id));
-    const roots = project.features.filter((f) => !f.parentFeatureId || !featIds.has(f.parentFeatureId));
+    const visibleIds = new Set(filteredFeatures.map((f) => f.id));
+    const roots = filteredFeatures.filter((f) => !f.parentFeatureId || !visibleIds.has(f.parentFeatureId));
     const entries: Array<{ feat: FeatureDef; isChild: boolean }> = [];
     for (const root of roots) {
       entries.push({ feat: root, isChild: false });
-      for (const child of project.features.filter((f) => f.parentFeatureId === root.id)) {
+      for (const child of filteredFeatures.filter((f) => f.parentFeatureId === root.id)) {
         entries.push({ feat: child, isChild: true });
       }
     }
     return entries;
-  }, [project.features]);
+  }, [filteredFeatures]);
 
   const availableParents = useMemo(() => {
     if (!selected) return [];
@@ -143,12 +195,16 @@ export const FeaturesView: React.FC = () => {
 
   const visibleRequirements = useMemo(() => {
     if (!selected) return [];
-    if (tagFilter === '__ALL__') return selected.requirements;
-    if (tagFilter === '__UNTAGGED__') {
-      return selected.requirements.filter((r) => (r.tags ?? []).length === 0);
+    let list = selected.requirements;
+    if (globalTagFilter) {
+      list = list.filter((r) => (r.tags ?? []).includes(globalTagFilter));
     }
-    return selected.requirements.filter((r) => (r.tags ?? []).includes(tagFilter));
-  }, [selected, tagFilter]);
+    if (tagFilter === '__ALL__') return list;
+    if (tagFilter === '__UNTAGGED__') {
+      return list.filter((r) => (r.tags ?? []).length === 0);
+    }
+    return list.filter((r) => (r.tags ?? []).includes(tagFilter));
+  }, [selected, tagFilter, globalTagFilter]);
 
   const groupedRequirements = useMemo(() => {
     if (!groupByTag) return null;
@@ -189,6 +245,8 @@ export const FeaturesView: React.FC = () => {
             title: parentFeatureId ? 'New Sub-Feature' : 'New Feature',
             description: '',
             priority: 'must',
+            kind: 'ui',
+            status: 'open',
             parentFeatureId,
             roleIds: [],
             schemaIds: [],
@@ -258,7 +316,7 @@ export const FeaturesView: React.FC = () => {
     }
   };
 
-  const reorderDisabled = groupByTag || tagFilter !== '__ALL__';
+  const reorderDisabled = groupByTag || tagFilter !== '__ALL__' || Boolean(globalTagFilter);
   const reqReorder = usePointerReorder(
     (selected?.requirements ?? []).map((r) => r.id),
     (from, to) => {
@@ -327,7 +385,7 @@ export const FeaturesView: React.FC = () => {
     return parts;
   };
 
-  const setRequirementStatus = (reqId: string, status: RequirementStatus) => {
+  const setRequirementStatus = (reqId: string, status: SpecStatus) => {
     if (!selected) return;
     updateProject((prev) => ({
       ...prev,
@@ -337,6 +395,29 @@ export const FeaturesView: React.FC = () => {
               ...f,
               requirements: f.requirements.map((r) =>
                 r.id === reqId ? { ...r, status } : r,
+              ),
+            }
+          : f,
+      ),
+    }));
+  };
+
+  const approveAndClearReviewTag = (reqId: string) => {
+    if (!selected) return;
+    updateProject((prev) => ({
+      ...prev,
+      features: prev.features.map((f) =>
+        f.id === selected.id
+          ? {
+              ...f,
+              requirements: f.requirements.map((r) =>
+                r.id === reqId
+                  ? {
+                      ...r,
+                      status: 'open',
+                      tags: (r.tags ?? []).filter((t) => t !== 'needs-review'),
+                    }
+                  : r,
               ),
             }
           : f,
@@ -373,11 +454,17 @@ export const FeaturesView: React.FC = () => {
     const dragItem = reqReorder.getItemProps(req.id, fullIdx);
     const isSelected = selectedReq?.id === req.id;
     const summaryParts = formatReqSummary(req);
-    const status: RequirementStatus = req.status ?? 'open';
-    const sMeta = REQ_STATUS_META[status];
+    const status: SpecStatus = req.status ?? 'open';
+    const sMeta = SPEC_STATUS_META[status];
+    const isSuperseded = status === 'superseded';
+    const isInactive = status === 'deferred' || isSuperseded;
+    const featInactive = selected.status === 'deferred' || selected.status === 'superseded';
+    const featKind: FeatureKind = selected.kind ?? 'ui';
+    const nonUiPackaged = (featKind === 'library' || featKind === 'concept') && isSelectedFeaturePackaged;
     const unlinked =
-      status !== 'deferred' && req.componentIds.length === 0 && req.resourceRefs.length === 0;
+      !isInactive && !featInactive && !nonUiPackaged && req.componentIds.length === 0 && req.resourceRefs.length === 0;
     const tags = req.tags ?? [];
+    const needsReview = status === 'proposed' || tags.includes('needs-review');
 
     return (
       <div
@@ -404,11 +491,11 @@ export const FeaturesView: React.FC = () => {
           isSelected
             ? 'border-emerald-400 bg-emerald-500/10 ring-1 ring-emerald-400/50'
             : 'qs-border-subtle qs-surface-2/40 hover:border-cyan-500/40'
-        } ${status === 'deferred' ? 'opacity-75' : ''} ${dragItem.className}`}
+        } ${isInactive ? 'opacity-75' : ''} ${dragItem.className}`}
       >
         <DragHandle {...reqReorder.getHandleProps(req.id, fullIdx)} className="mt-0.5" />
         <div className="flex-1 min-w-0 space-y-2">
-          <div className="text-sm leading-snug min-w-0">
+          <div className={`text-sm leading-snug min-w-0 ${isSuperseded ? 'line-through opacity-75' : ''}`}>
             {req.text.trim() ? (
               <MarkdownText text={req.text} />
             ) : (
@@ -416,31 +503,60 @@ export const FeaturesView: React.FC = () => {
             )}
           </div>
 
+          {isSuperseded && (req.replacedBy ?? []).length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-rose-600 dark:text-rose-300" onClick={(e) => e.stopPropagation()}>
+              <span className="font-medium">Replaced by:</span>
+              {(req.replacedBy ?? []).map((repId) => (
+                <EntityBadge key={repId} id={repId} onClick={() => jumpToEntity(repId)} />
+              ))}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-              <EntityBadge id={req.id} idOnly />
+              <span className={isSuperseded ? 'line-through opacity-75' : ''}>
+                <EntityBadge id={req.id} idOnly />
+              </span>
               <button
                 type="button"
                 data-req-status-toggle={req.id}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setRequirementStatus(req.id, nextReqStatus(status));
+                  setRequirementStatus(req.id, nextCycleStatus(status));
                 }}
                 aria-label={`Cycle status for ${req.id} (currently ${sMeta.label})`}
-                title="Click to cycle status (Open → Done → Deferred)"
-                className={`text-[10px] font-medium px-2 py-0.5 rounded-full border shrink-0 cursor-pointer transition hover:brightness-110 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 ${sMeta.style}`}
+                title={
+                  isSuperseded
+                    ? 'Superseded — click to reopen'
+                    : 'Click to cycle status (Proposed → Open → Done → Deferred)'
+                }
+                className={`text-[10px] font-medium px-2 py-0.5 rounded-full border shrink-0 cursor-pointer transition hover:brightness-110 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 ${STATUS_STYLE[status]}`}
               >
                 {sMeta.label}
               </button>
-              {tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-500/15 border qs-border-subtle text-[10px] font-medium"
-                >
-                  <Tag className="w-2.5 h-2.5 opacity-60" />
-                  {tag}
-                </span>
-              ))}
+              {tags.map((tag) => {
+                const tagActive = globalTagFilter === tag;
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    data-req-tag-chip={tag}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setGlobalTagFilter((prev) => (prev === tag ? null : tag));
+                    }}
+                    title={tagActive ? `Clear filter "${tag}"` : `Filter all features by tag "${tag}"`}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-medium cursor-pointer transition ${
+                      tagActive
+                        ? 'bg-cyan-500/25 border-cyan-400 text-cyan-700 dark:text-cyan-200'
+                        : 'bg-slate-500/15 qs-border-subtle hover:border-cyan-400/60'
+                    }`}
+                  >
+                    <Tag className="w-2.5 h-2.5 opacity-60" />
+                    {tag}
+                  </button>
+                );
+              })}
               {summaryParts.length > 0 ? (
                 <span className="text-[11px] qs-muted">{summaryParts.join(' · ')}</span>
               ) : null}
@@ -449,20 +565,34 @@ export const FeaturesView: React.FC = () => {
                   Needs UI or Resource
                 </span>
               )}
-              {tags.includes('needs-review') && (
-                <button
-                  type="button"
-                  data-req-verify={req.id}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    verifyAndClearReviewTag(req.id);
-                  }}
-                  title="Mark requirement Done and remove needs-review tag"
-                  className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border border-emerald-500/50 bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 hover:brightness-110 cursor-pointer shrink-0"
-                >
-                  <Check className="w-2.5 h-2.5" />
-                  Verify
-                </button>
+              {needsReview && (
+                <>
+                  <button
+                    type="button"
+                    data-req-approve={req.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      approveAndClearReviewTag(req.id);
+                    }}
+                    title="Approve requirement (mark Open and clear needs-review)"
+                    className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border border-sky-500/50 bg-sky-500/20 text-sky-700 dark:text-sky-200 hover:brightness-110 cursor-pointer shrink-0"
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    data-req-verify={req.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      verifyAndClearReviewTag(req.id);
+                    }}
+                    title="Mark requirement Done and remove needs-review tag"
+                    className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border border-emerald-500/50 bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 hover:brightness-110 cursor-pointer shrink-0"
+                  >
+                    <Check className="w-2.5 h-2.5" />
+                    Verify
+                  </button>
+                </>
               )}
             </div>
 
@@ -490,19 +620,60 @@ export const FeaturesView: React.FC = () => {
       {/* Left pane: Feature list with optional 1-level nesting */}
       <div className="w-full md:w-64 shrink-0 border-b md:border-b-0 md:border-r qs-border-subtle qs-panel flex flex-col max-h-56 md:max-h-none">
         <div className="p-3 border-b qs-border-subtle flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold">Features ({project.features.length})</h2>
+          <h2 className="text-sm font-semibold">
+            Features ({filteredFeatures.length}
+            {globalTagFilter ? `/${project.features.length}` : ''})
+          </h2>
           <button type="button" onClick={() => addFeature()} className="qs-btn qs-btn-primary !py-1 !px-2 !text-xs">
             <Plus className="w-3.5 h-3.5" />
             Add
           </button>
         </div>
+        {allGlobalTags.length > 0 && (
+          <div className="px-2.5 py-2 border-b qs-border-subtle flex flex-wrap items-center gap-1">
+            {globalTagFilter && (
+              <button
+                type="button"
+                data-global-tag-clear="true"
+                onClick={() => setGlobalTagFilter(null)}
+                className="px-1.5 py-0.5 rounded text-[10px] border border-cyan-500/40 bg-cyan-500/15 text-cyan-700 dark:text-cyan-200 font-medium cursor-pointer"
+              >
+                All
+              </button>
+            )}
+            {allGlobalTags.map((tag) => {
+              const active = globalTagFilter === tag;
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  data-global-tag-filter={tag}
+                  onClick={() => setGlobalTagFilter((prev) => (prev === tag ? null : tag))}
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] border cursor-pointer ${
+                    active
+                      ? 'bg-cyan-500/25 border-cyan-400 font-semibold text-cyan-700 dark:text-cyan-200'
+                      : 'qs-border-subtle qs-muted hover:border-cyan-400/50'
+                  }`}
+                >
+                  <Tag className="w-2.5 h-2.5 opacity-60" />
+                  {tag}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
-          {project.features.length === 0 ? (
-            <div className="text-xs qs-muted p-3 text-center">No features defined yet.</div>
+          {orderedFeatureTree.length === 0 ? (
+            <div className="text-xs qs-muted p-3 text-center">
+              {globalTagFilter ? `No features match tag "${globalTagFilter}".` : 'No features defined yet.'}
+            </div>
           ) : (
             orderedFeatureTree.map(({ feat, isChild }) => {
               const active = selected?.id === feat.id;
               const pMeta = PRIORITY_META[feat.priority];
+              const fStatus: SpecStatus = feat.status ?? 'open';
+              const fKind: FeatureKind = feat.kind ?? 'ui';
+              const isSup = fStatus === 'superseded';
               return (
                 <div
                   key={feat.id}
@@ -526,10 +697,10 @@ export const FeaturesView: React.FC = () => {
                     isChild ? 'pl-5' : ''
                   } ${
                     active ? 'bg-emerald-500/15 border-emerald-500/40' : 'border-transparent hover:bg-slate-500/10'
-                  }`}
+                  } ${fStatus === 'deferred' || isSup ? 'opacity-75' : ''}`}
                 >
                   <div className="flex items-center justify-between gap-2 min-w-0">
-                    <span className="text-xs font-semibold truncate flex items-center gap-1 min-w-0">
+                    <span className={`text-xs font-semibold truncate flex items-center gap-1 min-w-0 ${isSup ? 'line-through opacity-75' : ''}`}>
                       {isChild && <span className="qs-muted font-mono shrink-0">↳</span>}
                       <span className="truncate">{feat.title}</span>
                     </span>
@@ -547,12 +718,22 @@ export const FeaturesView: React.FC = () => {
                       {pMeta.label}
                     </button>
                   </div>
-                  <div className="flex items-center justify-between gap-2 mt-1 text-[10px] qs-muted">
-                    <span className="font-mono">{feat.id}</span>
-                    <span className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1 mt-1 text-[10px] qs-muted">
+                    <span className={`font-mono ${isSup ? 'line-through' : ''}`}>{feat.id}</span>
+                    <span className="flex flex-wrap items-center gap-1">
+                      {fKind !== 'ui' && (
+                        <span className={`px-1 py-0 rounded border text-[9px] font-medium ${KIND_STYLE[fKind]}`}>
+                          {FEATURE_KIND_META[fKind].shortLabel}
+                        </span>
+                      )}
+                      {fStatus !== 'open' && (
+                        <span className={`px-1 py-0 rounded border text-[9px] font-medium ${STATUS_STYLE[fStatus]}`}>
+                          {SPEC_STATUS_META[fStatus].shortLabel}
+                        </span>
+                      )}
                       {(() => {
-                        const reviewCount = feat.requirements.filter((r) =>
-                          (r.tags ?? []).includes('needs-review'),
+                        const reviewCount = feat.requirements.filter(
+                          (r) => r.status === 'proposed' || (r.tags ?? []).includes('needs-review'),
                         ).length;
                         return reviewCount > 0 ? (
                           <span className="px-1.5 py-0 rounded bg-amber-500/15 border border-amber-500/35 text-amber-700 dark:text-amber-300 font-medium">
@@ -622,6 +803,42 @@ export const FeaturesView: React.FC = () => {
                   ]}
                   className="!w-auto min-w-[126px] min-h-[36px]"
                 />
+                <Select
+                  ariaLabel="Feature kind"
+                  size="xs"
+                  value={selected.kind ?? 'ui'}
+                  onChange={(val) =>
+                    updateProject((prev) => ({
+                      ...prev,
+                      features: prev.features.map((f) =>
+                        f.id === selected.id ? { ...f, kind: val as FeatureKind } : f,
+                      ),
+                    }))
+                  }
+                  options={FEATURE_KINDS.map((k) => ({
+                    value: k,
+                    label: FEATURE_KIND_META[k].label,
+                  }))}
+                  className="!w-auto min-w-[100px] min-h-[36px]"
+                />
+                <Select
+                  ariaLabel="Feature status"
+                  size="xs"
+                  value={selected.status ?? 'open'}
+                  onChange={(val) =>
+                    updateProject((prev) => ({
+                      ...prev,
+                      features: prev.features.map((f) =>
+                        f.id === selected.id ? { ...f, status: val as SpecStatus } : f,
+                      ),
+                    }))
+                  }
+                  options={SPEC_STATUSES.map((s) => ({
+                    value: s,
+                    label: SPEC_STATUS_META[s].label,
+                  }))}
+                  className="!w-auto min-w-[120px] min-h-[36px]"
+                />
               </div>
               <button
                 type="button"
@@ -632,6 +849,32 @@ export const FeaturesView: React.FC = () => {
                 Delete
               </button>
             </div>
+
+            {selected.status === 'superseded' && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 space-y-2">
+                <MultiLinkPicker
+                  label="Replaced by (required for superseded)"
+                  selectedIds={selected.replacedBy ?? []}
+                  options={replacementOptions.filter((o) => o.id !== selected.id)}
+                  placeholder="Pick replacement ID"
+                  onChange={(ids) =>
+                    updateProject((prev) => ({
+                      ...prev,
+                      features: prev.features.map((f) =>
+                        f.id === selected.id
+                          ? { ...f, replacedBy: ids.length > 0 ? ids : undefined }
+                          : f,
+                      ),
+                    }))
+                  }
+                />
+                {(selected.replacedBy ?? []).length === 0 && (
+                  <p className="text-[11px] text-rose-600 dark:text-rose-300 font-medium">
+                    Audit error: pick at least one replacement entity ID.
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Optional 1-level Parent Feature picker */}
             <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -906,19 +1149,28 @@ export const FeaturesView: React.FC = () => {
               <span className="text-[11px] font-semibold uppercase tracking-wider qs-muted block">
                 Status
               </span>
-              {(selectedReq.tags ?? []).includes('needs-review') && (
-                <button
-                  type="button"
-                  onClick={() => verifyAndClearReviewTag(selectedReq.id)}
-                  className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border border-emerald-500/50 bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 hover:brightness-110 cursor-pointer"
-                >
-                  <Check className="w-2.5 h-2.5" />
-                  Verify &amp; Clear
-                </button>
+              {(selectedReq.status === 'proposed' || (selectedReq.tags ?? []).includes('needs-review')) && (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => approveAndClearReviewTag(selectedReq.id)}
+                    className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border border-sky-500/50 bg-sky-500/20 text-sky-700 dark:text-sky-200 hover:brightness-110 cursor-pointer"
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => verifyAndClearReviewTag(selectedReq.id)}
+                    className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border border-emerald-500/50 bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 hover:brightness-110 cursor-pointer"
+                  >
+                    <Check className="w-2.5 h-2.5" />
+                    Verify
+                  </button>
+                </div>
               )}
             </div>
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Requirement status">
-              {REQ_STATUS_ORDER.map((s) => {
+              {SPEC_STATUSES.map((s) => {
                 const active = (selectedReq.status ?? 'open') === s;
                 return (
                   <button
@@ -928,15 +1180,48 @@ export const FeaturesView: React.FC = () => {
                     onClick={() => setRequirementStatus(selectedReq.id, s)}
                     className={`px-2.5 py-1 rounded border text-xs font-medium cursor-pointer transition-colors ${
                       active
-                        ? REQ_STATUS_META[s].style
+                        ? STATUS_STYLE[s]
                         : 'qs-border-subtle qs-muted hover:bg-slate-500/10'
                     }`}
                   >
-                    {REQ_STATUS_META[s].label}
+                    {SPEC_STATUS_META[s].label}
                   </button>
                 );
               })}
             </div>
+            {selectedReq.status === 'superseded' && (
+              <div className="pt-2 space-y-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5">
+                <MultiLinkPicker
+                  label="Replaced by (required)"
+                  popoverAlign="right"
+                  selectedIds={selectedReq.replacedBy ?? []}
+                  options={replacementOptions.filter((o) => o.id !== selectedReq.id)}
+                  placeholder="Pick replacement ID"
+                  onChange={(ids) =>
+                    updateProject((prev) => ({
+                      ...prev,
+                      features: prev.features.map((f) =>
+                        f.id === selected.id
+                          ? {
+                              ...f,
+                              requirements: f.requirements.map((r) =>
+                                r.id === selectedReq.id
+                                  ? { ...r, replacedBy: ids.length > 0 ? ids : undefined }
+                                  : r,
+                              ),
+                            }
+                          : f,
+                      ),
+                    }))
+                  }
+                />
+                {(selectedReq.replacedBy ?? []).length === 0 && (
+                  <p className="text-[11px] text-rose-600 dark:text-rose-300 font-medium">
+                    Pick at least one replacement ID to clear audit error.
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="space-y-1.5 min-w-0">

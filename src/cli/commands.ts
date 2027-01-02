@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assetExportFilename } from '../engine/designSystem';
 import { buildTraceabilityIndex } from '../engine/traceability';
-import { assetPathForDocsDir, validateProjectJson } from '../model/ids';
+import { assetPathForDocsDir } from '../model/ids';
 import { buildSlothSpecsJsonSchema, buildWorkQueueJsonSchema } from '../model/jsonSchema';
 import { syncAllCounters } from '../model/migrations';
 import type { AuditIssue } from '../engine/traceabilityTypes';
@@ -27,8 +27,10 @@ export interface ValidateCommandResult {
   exitCode: 0 | 1;
   specPath: string;
   schemaVersion?: number;
+  isSplitLayout?: boolean;
   error?: string;
   counterDrifts: CounterDrift[];
+  counterDriftSeverity?: 'error' | 'warning';
   missingAssets: string[];
   auditErrors: AuditIssue[];
   auditWarnings: AuditIssue[];
@@ -92,12 +94,12 @@ function locateSpecFile(targetPath: string): { rootDir: string; specFile: string
   return null;
 }
 
-function computeCounterDrifts(rawObj: Record<string, unknown>): CounterDrift[] {
-  const storedCounters =
-    rawObj.counters && typeof rawObj.counters === 'object' && !Array.isArray(rawObj.counters)
-      ? ({ ...(rawObj.counters as Record<string, number>) })
-      : {};
-  const synced = syncAllCounters(rawObj, storedCounters);
+function computeCounterDrifts(
+  projectObj: Record<string, unknown>,
+  rawCounters: Record<string, number>,
+): CounterDrift[] {
+  const storedCounters = { ...rawCounters };
+  const synced = syncAllCounters(projectObj, storedCounters);
   if (!synced.changed) return [];
   const drifts: CounterDrift[] = [];
   for (const [key, expectedMin] of Object.entries(synced.counters)) {
@@ -127,16 +129,26 @@ export async function runValidateCommand(
     };
   }
 
-  let parsedRaw: unknown;
-  try {
-    const rawText = fs.readFileSync(located.specFile, 'utf8');
-    parsedRaw = JSON.parse(rawText);
-  } catch (err) {
+  const dirHandle = createNodeDirHandle(located.rootDir);
+  const readRes = await readProjectFromFolder(dirHandle);
+  if (!readRes.ok) {
     return {
       ok: false,
       exitCode: 1,
       specPath: located.specFile,
-      error: `Invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+      error: readRes.error,
+      counterDrifts: [],
+      missingAssets: [],
+      auditErrors: [],
+      auditWarnings: [],
+    };
+  }
+  if (!readRes.exists) {
+    return {
+      ok: false,
+      exitCode: 1,
+      specPath: located.specFile,
+      error: `Could not load ${located.specFile}.`,
       counterDrifts: [],
       missingAssets: [],
       auditErrors: [],
@@ -144,40 +156,29 @@ export async function runValidateCommand(
     };
   }
 
-  const validated = validateProjectJson(parsedRaw);
-  if (!validated.ok) {
-    return {
-      ok: false,
-      exitCode: 1,
-      specPath: located.specFile,
-      error: validated.error,
-      counterDrifts: [],
-      missingAssets: [],
-      auditErrors: [],
-      auditWarnings: [],
-    };
-  }
-
-  const rawObj = parsedRaw as Record<string, unknown>;
-  const counterDrifts = computeCounterDrifts(rawObj);
+  const counterDrifts = computeCounterDrifts(
+    readRes.project as unknown as Record<string, unknown>,
+    readRes.rawCounters,
+  );
+  // In split layout, lagging counters are a warning (auto-repaired by sync/reload) so parallel agents do not conflict
+  const counterDriftSeverity: 'error' | 'warning' = readRes.isSplitLayout ? 'warning' : 'error';
 
   const missingAssets: string[] = [];
-  for (const asset of validated.project.designSystem?.assets ?? []) {
+  for (const asset of readRes.project.designSystem?.assets ?? []) {
     if (asset.dataUrl) continue;
     const relPath =
       asset.assetPath?.trim() ||
-      assetPathForDocsDir(assetExportFilename(asset), validated.project.docsDir);
+      assetPathForDocsDir(assetExportFilename(asset), readRes.project.docsDir);
     const fullAssetPath = path.join(located.rootDir, relPath);
     if (!fs.existsSync(fullAssetPath)) {
       missingAssets.push(`${asset.id} (${relPath})`);
     }
   }
 
-  const index = buildTraceabilityIndex(validated.project);
+  const index = buildTraceabilityIndex(readRes.project);
   const auditErrors = index.audit.filter((i) => i.severity === 'error');
   const auditWarnings = index.audit.filter((i) => i.severity === 'warning');
 
-  const dirHandle = createNodeDirHandle(located.rootDir);
   const wqRead = await readWorkQueueFromFolder(dirHandle);
   const workQueue = !wqRead.ok
     ? { present: true, valid: false, error: wqRead.error }
@@ -185,19 +186,24 @@ export async function runValidateCommand(
       ? { present: true, valid: true, itemCount: wqRead.items.length }
       : { present: false, valid: true };
 
+  const counterDriftFails =
+    counterDrifts.length > 0 && (counterDriftSeverity === 'error' || opts.strict === true);
+
   const hasFailures =
     auditErrors.length > 0 ||
     missingAssets.length > 0 ||
-    counterDrifts.length > 0 ||
+    counterDriftFails ||
     !workQueue.valid ||
     (opts.strict === true && auditWarnings.length > 0);
 
   return {
     ok: !hasFailures,
     exitCode: hasFailures ? 1 : 0,
-    specPath: located.specFile,
-    schemaVersion: validated.fromVersion,
+    specPath: path.join(located.rootDir, readRes.path),
+    schemaVersion: readRes.fromVersion,
+    isSplitLayout: readRes.isSplitLayout,
     counterDrifts,
+    counterDriftSeverity,
     missingAssets,
     auditErrors,
     auditWarnings,
@@ -294,9 +300,12 @@ export function formatValidateReport(res: ValidateCommandResult): string {
     lines.push(`ERROR: ${res.error}`);
     return lines.join('\n');
   }
-  lines.push(`Spec: ${res.specPath} (schema v${res.schemaVersion ?? '?'})`);
+  lines.push(
+    `Spec: ${res.specPath} (schema v${res.schemaVersion ?? '?'}${res.isSplitLayout ? ', split layout' : ', single-file layout'})`,
+  );
+  const driftLabel = res.counterDriftSeverity === 'warning' ? 'COUNTER WARNING (split layout)' : 'COUNTER DRIFT';
   for (const drift of res.counterDrifts) {
-    lines.push(`COUNTER DRIFT: counters["${drift.key}"] is ${drift.stored}, expected >= ${drift.expectedMin}`);
+    lines.push(`${driftLabel}: counters["${drift.key}"] is ${drift.stored}, expected >= ${drift.expectedMin}`);
   }
   for (const asset of res.missingAssets) {
     lines.push(`MISSING ASSET: ${asset}`);
@@ -314,9 +323,13 @@ export function formatValidateReport(res: ValidateCommandResult): string {
       lines.push(`WORK QUEUE ERROR: ${res.workQueue.error}`);
     }
   }
+  const warningSuffix =
+    res.counterDriftSeverity === 'warning' && res.counterDrifts.length > 0
+      ? `, ${res.counterDrifts.length} counter warning(s)`
+      : '';
   lines.push(
     res.ok
-      ? `OK: 0 errors, ${res.auditWarnings.length} warning(s).`
+      ? `OK: 0 errors, ${res.auditWarnings.length} warning(s)${warningSuffix}.`
       : `FAILED: ${res.auditErrors.length} audit error(s), ${res.counterDrifts.length} counter drift(s), ${res.missingAssets.length} missing asset(s), ${res.auditWarnings.length} warning(s).`,
   );
   return lines.join('\n');

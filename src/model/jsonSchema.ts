@@ -5,8 +5,10 @@ import {
   COMPONENT_KINDS,
   CROSS_CUTTING_CATEGORIES,
   CURRENT_SCHEMA_VERSION,
+  FEATURE_KINDS,
   RESOURCE_KINDS,
   SCALAR_TYPES,
+  SPEC_STATUSES,
   STACK_CATEGORIES,
 } from './types';
 
@@ -17,7 +19,7 @@ export function buildSlothSpecsJsonSchema(baseUrl = DEFAULT_SPEC_APP_URL): Recor
     $id: `${cleanBase}/schema/v${CURRENT_SCHEMA_VERSION}.json`,
     title: 'SlothSpecsProject',
     description:
-      'Canonical JSON schema for <docsDir>/sloth-specs.json (Sloth Specs v5). Externalized assets store relative paths via assetPath while dataUrl stays optional.',
+      'Canonical JSON schema for <docsDir>/sloth-specs.json (Sloth Specs v6). Supports split layout (features/FEAT-XX.json, components/CMP-XX.json, shells/SHL-XX.json), 5-state lifecycle statuses with replacedBy, feature kind (ui|library|concept), and HTML Prototype assets.',
     type: 'object',
     required: [
       'schemaVersion',
@@ -30,14 +32,30 @@ export function buildSlothSpecsJsonSchema(baseUrl = DEFAULT_SPEC_APP_URL): Recor
       'schemas',
       'resources',
       'roles',
-      'features',
-      'shells',
-      'components',
       'modules',
+    ],
+    allOf: [
+      {
+        if: {
+          not: {
+            properties: { layout: { const: 'split' } },
+            required: ['layout'],
+          },
+        },
+        then: {
+          required: ['features', 'shells', 'components'],
+        },
+      },
     ],
     properties: {
       $schema: { type: 'string' },
       schemaVersion: { type: 'integer', const: CURRENT_SCHEMA_VERSION },
+      layout: {
+        type: 'string',
+        enum: ['split', 'single'],
+        description:
+          'When "split", features, components, and shells live in <docsDir>/features/FEAT-XX.json, components/CMP-XX.json, and shells/SHL-XX.json.',
+      },
       id: { type: 'string', minLength: 1 },
       name: { type: 'string', minLength: 1 },
       slug: { type: 'string', minLength: 1 },
@@ -227,6 +245,10 @@ export function buildSlothSpecsJsonSchema(baseUrl = DEFAULT_SPEC_APP_URL): Recor
             title: { type: 'string' },
             description: { type: 'string' },
             priority: { type: 'string', enum: ['must', 'should', 'nice'] },
+            kind: { $ref: '#/$defs/FeatureKind', default: 'ui' },
+            status: { $ref: '#/$defs/SpecStatus', default: 'open' },
+            replacedBy: { type: 'array', items: { type: 'string' } },
+            sortOrder: { type: 'number' },
             parentFeatureId: { type: 'string', pattern: '^FEAT-\\d+$' },
             roleIds: { type: 'array', items: { type: 'string' } },
             schemaIds: { type: 'array', items: { type: 'string' } },
@@ -239,11 +261,8 @@ export function buildSlothSpecsJsonSchema(baseUrl = DEFAULT_SPEC_APP_URL): Recor
                 properties: {
                   id: { type: 'string', pattern: '^REQ-\\d+\\.\\d+$' },
                   text: { type: 'string' },
-                  status: {
-                    type: 'string',
-                    enum: ['open', 'done', 'deferred'],
-                    default: 'open',
-                  },
+                  status: { $ref: '#/$defs/SpecStatus', default: 'open' },
+                  replacedBy: { type: 'array', items: { type: 'string' } },
                   tags: { type: 'array', items: { type: 'string' } },
                   schemaIds: { type: 'array', items: { type: 'string' } },
                   resourceRefs: { type: 'array', items: { type: 'string' } },
@@ -264,6 +283,9 @@ export function buildSlothSpecsJsonSchema(baseUrl = DEFAULT_SPEC_APP_URL): Recor
             id: { type: 'string', pattern: '^SHL-\\d+$' },
             title: { type: 'string' },
             description: { type: 'string' },
+            status: { $ref: '#/$defs/SpecStatus', default: 'open' },
+            replacedBy: { type: 'array', items: { type: 'string' } },
+            sortOrder: { type: 'number' },
             density: { type: 'string', enum: ['sm', 'md', 'lg'] },
             areas: {
               type: 'array',
@@ -315,6 +337,9 @@ export function buildSlothSpecsJsonSchema(baseUrl = DEFAULT_SPEC_APP_URL): Recor
             title: { type: 'string' },
             kind: { type: 'string', enum: COMPONENT_KINDS },
             description: { type: 'string' },
+            status: { $ref: '#/$defs/SpecStatus', default: 'open' },
+            replacedBy: { type: 'array', items: { type: 'string' } },
+            sortOrder: { type: 'number' },
             density: { type: 'string', enum: ['sm', 'md', 'lg'] },
             blocks: {
               type: 'array',
@@ -464,6 +489,14 @@ export function buildSlothSpecsJsonSchema(baseUrl = DEFAULT_SPEC_APP_URL): Recor
       },
     },
     $defs: {
+      SpecStatus: {
+        type: 'string',
+        enum: SPEC_STATUSES,
+      },
+      FeatureKind: {
+        type: 'string',
+        enum: FEATURE_KINDS,
+      },
       TypeRef: {
         type: 'object',
         required: ['kind', 'isList', 'optional'],

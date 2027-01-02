@@ -55,7 +55,7 @@ describe('Unified traceability index & sample project health', () => {
   });
 });
 
-describe('All 7 automated Health Audit rules', () => {
+describe('All 8 automated Health Audit rules', () => {
   it('1. detects broken_reference (error) for both structured and @ID mentions', () => {
     const p = createBlankProject('Broken');
     p.features.push({
@@ -374,5 +374,115 @@ describe('All 7 automated Health Audit rules', () => {
       ],
     });
     expect(buildTraceabilityIndex(p).audit.some((a) => a.rule === 'unbacked_feature_or_req')).toBe(false);
+  });
+
+  it('8. detects missing_replacement (error), records replacedBy edges, skips library/concept packaged in module, and skips inactive shells/components', () => {
+    const p = createBlankProject('V6Audit');
+    p.modules.push({
+      id: 'MOD-01',
+      title: 'Core Lib',
+      platform: 'Shared Lib',
+      description: '',
+      featureIds: ['FEAT-01'],
+      shellIds: [],
+      componentIds: [],
+      resourceIds: [],
+      schemaIds: [],
+      roleIds: [],
+      dependsOn: [],
+    });
+    p.features.push(
+      {
+        id: 'FEAT-01',
+        title: 'Parser Engine',
+        description: '',
+        priority: 'must',
+        kind: 'library',
+        roleIds: [],
+        schemaIds: [],
+        resourceRefs: [],
+        requirements: [
+          {
+            id: 'REQ-01.1',
+            text: 'Pure parser requirement with no UI',
+            schemaIds: [],
+            resourceRefs: [],
+            roleIds: [],
+            componentIds: [],
+          },
+        ],
+      },
+      {
+        id: 'FEAT-02',
+        title: 'Unpackaged Concept',
+        description: '',
+        priority: 'nice',
+        kind: 'concept',
+        roleIds: [],
+        schemaIds: [],
+        resourceRefs: [],
+        requirements: [],
+      },
+      {
+        id: 'FEAT-03',
+        title: 'Superseded Feature',
+        description: '',
+        priority: 'nice',
+        status: 'superseded',
+        roleIds: [],
+        schemaIds: [],
+        resourceRefs: [],
+        requirements: [
+          {
+            id: 'REQ-03.1',
+            text: 'Superseded req without replacement',
+            status: 'superseded',
+            schemaIds: [],
+            resourceRefs: [],
+            roleIds: [],
+            componentIds: [],
+          },
+        ],
+      },
+    );
+    p.shells.push({
+      id: 'SHL-01',
+      title: 'Deferred Shell',
+      description: '',
+      status: 'deferred',
+      density: 'sm',
+      areas: [],
+      navRules: [],
+      roleIds: [],
+      featureIds: [],
+    });
+    p.components.push({
+      id: 'CMP-01',
+      title: 'Superseded Panel',
+      kind: 'Widget/Panel',
+      description: '',
+      status: 'superseded',
+      replacedBy: ['FEAT-01'],
+      density: 'sm',
+      blocks: [],
+      featureIds: [],
+      schemaIds: [],
+    });
+
+    const idx = buildTraceabilityIndex(p);
+    // Packaged library feature + its req skip unbacked_feature_or_req
+    expect(idx.audit.some((a) => a.rule === 'unbacked_feature_or_req' && (a.entityId === 'FEAT-01' || a.entityId === 'REQ-01.1'))).toBe(false);
+    // Unpackaged concept feature still warns
+    expect(idx.audit.some((a) => a.rule === 'unbacked_feature_or_req' && a.entityId === 'FEAT-02')).toBe(true);
+    // Missing replacement is an error on FEAT-03 & REQ-03.1, NOT on CMP-01
+    expect(idx.audit.some((a) => a.rule === 'missing_replacement' && a.severity === 'error' && a.entityId === 'FEAT-03')).toBe(true);
+    expect(idx.audit.some((a) => a.rule === 'missing_replacement' && a.severity === 'error' && a.entityId === 'REQ-03.1')).toBe(true);
+    expect(idx.audit.some((a) => a.rule === 'missing_replacement' && a.entityId === 'CMP-01')).toBe(false);
+    // Deferred/superseded shells & components skip unmounted & unpackaged warnings
+    expect(idx.audit.some((a) => a.rule === 'unpackaged_entity' && a.entityId === 'SHL-01')).toBe(false);
+    expect(idx.audit.some((a) => a.rule === 'unmounted_component' && a.entityId === 'CMP-01')).toBe(false);
+    expect(idx.audit.some((a) => a.rule === 'unpackaged_entity' && a.entityId === 'CMP-01')).toBe(false);
+    // replacedBy populates backlinks
+    expect((idx.incoming.get('FEAT-01') ?? []).some((e) => e.fromId === 'CMP-01' && e.field === 'replacedBy')).toBe(true);
   });
 });

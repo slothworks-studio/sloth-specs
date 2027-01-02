@@ -1,18 +1,155 @@
 import {
+  ASSET_KINDS,
   CROSS_CUTTING_CATEGORIES,
   CURRENT_SCHEMA_VERSION,
+  FEATURE_KINDS,
   MIN_SUPPORTED_SCHEMA_VERSION,
+  SPEC_STATUSES,
   STACK_CATEGORIES,
+  type AssetKind,
   type CrossCuttingCategory,
   type CrossCuttingEntry,
   type DocPageDef,
+  type FeatureKind,
   type ScriptDef,
   type SlothSpecsProject,
+  type SpecStatus,
   type StackCategory,
   type StackEntry,
   type TerminologyEntry,
 } from './types';
 import { makeProjectId, makeTermId, nextId, normalizeDocsDir, slugify } from './ids';
+
+const ENTITY_ID_CORE =
+  '(?:(?:SCH|RES|ROLE|FEAT|SHL|CMP|MOD|ADR|CLR|TOK|RULE|AST|DOC|SCR)-\\d+(?:\\.[A-Za-z0-9_]+)?|REQ-\\d+\\.\\d+)';
+const ENTITY_ID_TOKEN_RE = new RegExp(ENTITY_ID_CORE, 'g');
+const ENTITY_ID_LIST_CORE = `${ENTITY_ID_CORE}(?:\\s*(?:,|/|&|\\band\\b)\\s*@?${ENTITY_ID_CORE})*`;
+const REPLACED_BY_CLAUSE_RE = new RegExp(
+  `\\b(?:replaced|superseded)\\s+by\\s+@?(${ENTITY_ID_LIST_CORE})`,
+  'gi',
+);
+const SUPERSEDED_SEE_CLAUSE_RE = new RegExp(
+  `\\bsuperseded(?:\\s+by\\s+[^\\]\\n.;,]+)?\\s*,\\s*see\\s+@?(${ENTITY_ID_LIST_CORE})`,
+  'gi',
+);
+
+/**
+ * Extracts entity IDs mentioned after "Replaced by <ID>...", "Superseded by <ID>...",
+ * or "Superseded[..., see @<ID>...]" in text or descriptions.
+ */
+export function extractReplacedByIds(text: string): string[] {
+  if (!text) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const source of [REPLACED_BY_CLAUSE_RE.source, SUPERSEDED_SEE_CLAUSE_RE.source]) {
+    const clauseRe = new RegExp(source, 'gi');
+    let match: RegExpExecArray | null;
+    while ((match = clauseRe.exec(text)) !== null) {
+      const idRe = new RegExp(ENTITY_ID_TOKEN_RE.source, 'g');
+      let idMatch: RegExpExecArray | null;
+      while ((idMatch = idRe.exec(match[1])) !== null) {
+        const id = idMatch[0];
+        if (!seen.has(id)) {
+          seen.add(id);
+          out.push(id);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+const VALID_SPEC_STATUSES = new Set<string>(SPEC_STATUSES);
+const VALID_FEATURE_KINDS = new Set<string>(FEATURE_KINDS);
+const VALID_ASSET_KINDS = new Set<string>(ASSET_KINDS);
+
+function isHtmlLikeAsset(mimeType: string, filename: string): boolean {
+  const mime = mimeType.toLowerCase();
+  const name = filename.toLowerCase();
+  return mime.includes('html') || name.endsWith('.html') || name.endsWith('.htm');
+}
+
+function normalizeSupersededItem(
+  item: Record<string, unknown>,
+  textToScan: string,
+): {
+  status: SpecStatus;
+  replacedBy?: string[];
+  cleanedTags?: string[];
+  changed: boolean;
+} {
+  let changed = false;
+  const rawTags = Array.isArray(item.tags)
+    ? item.tags.filter((t): t is string => typeof t === 'string')
+    : undefined;
+  let hasSupersededTag = false;
+  let cleanedTags = rawTags;
+  if (rawTags) {
+    const filtered = rawTags.filter((t) => {
+      if (t.trim().toLowerCase() === 'superseded') {
+        hasSupersededTag = true;
+        return false;
+      }
+      return true;
+    });
+    if (hasSupersededTag) {
+      cleanedTags = filtered;
+      changed = true;
+    }
+  }
+
+  let status: SpecStatus = 'open';
+  if (item.status !== undefined) {
+    if (typeof item.status === 'string' && VALID_SPEC_STATUSES.has(item.status)) {
+      status = item.status as SpecStatus;
+    } else {
+      changed = true;
+    }
+  }
+
+  const existingReplacedBy = Array.isArray(item.replacedBy)
+    ? Array.from(
+        new Set(
+          item.replacedBy
+            .filter((v): v is string => typeof v === 'string')
+            .map((v) => v.trim())
+            .filter(Boolean),
+        ),
+      )
+    : [];
+  if (item.replacedBy !== undefined && !Array.isArray(item.replacedBy)) {
+    changed = true;
+  }
+
+  const extracted = extractReplacedByIds(textToScan);
+  const mergedSet = new Set<string>(existingReplacedBy);
+  let addedReplacement = false;
+  for (const id of extracted) {
+    if (!mergedSet.has(id)) {
+      mergedSet.add(id);
+      addedReplacement = true;
+    }
+  }
+  const merged = Array.from(mergedSet);
+  if (addedReplacement) {
+    changed = true;
+  }
+
+  if (hasSupersededTag && status !== 'superseded') {
+    status = 'superseded';
+    changed = true;
+  } else if (addedReplacement && (item.status === undefined || status === 'open')) {
+    status = 'superseded';
+    changed = true;
+  }
+
+  return {
+    status,
+    replacedBy: merged.length > 0 ? merged : undefined,
+    cleanedTags,
+    changed,
+  };
+}
 
 const LEGACY_STACK_MAP: Array<
   [keyof NonNullable<SlothSpecsProject['overview']['stack']>, StackCategory]
@@ -329,6 +466,77 @@ const MIGRATION_STEPS: MigrationStep[] = [
       schemaVersion: 5,
     }),
   },
+  {
+    from: 5,
+    to: 6,
+    description:
+      'Add proposed/superseded statuses + replacedBy, feature kind, component/shell status, HTML Prototype assets, and split JSON layout support',
+    run: (raw) => {
+      const promoteObj = (item: Record<string, unknown>, text: string): Record<string, unknown> => {
+        const res = normalizeSupersededItem(item, text);
+        const out: Record<string, unknown> = {
+          ...item,
+          status: res.status,
+        };
+        if (res.replacedBy && res.replacedBy.length > 0) {
+          out.replacedBy = res.replacedBy;
+        } else {
+          delete out.replacedBy;
+        }
+        if (res.cleanedTags !== undefined) {
+          out.tags = res.cleanedTags;
+        }
+        return out;
+      };
+
+      const nextFeatures = Array.isArray(raw.features)
+        ? (raw.features as unknown[]).map((f) => {
+            if (!f || typeof f !== 'object' || Array.isArray(f)) return f;
+            const feat = f as Record<string, unknown>;
+            const promotedFeat = promoteObj(feat, typeof feat.description === 'string' ? feat.description : '');
+            const nextReqs = Array.isArray(feat.requirements)
+              ? (feat.requirements as unknown[]).map((r) => {
+                  if (!r || typeof r !== 'object' || Array.isArray(r)) return r;
+                  const req = r as Record<string, unknown>;
+                  return promoteObj(req, typeof req.text === 'string' ? req.text : '');
+                })
+              : [];
+            const rawKind = typeof feat.kind === 'string' && VALID_FEATURE_KINDS.has(feat.kind)
+              ? feat.kind
+              : 'ui';
+            return {
+              ...promotedFeat,
+              kind: rawKind,
+              requirements: nextReqs,
+            };
+          })
+        : raw.features;
+
+      const nextShells = Array.isArray(raw.shells)
+        ? (raw.shells as unknown[]).map((s) => {
+            if (!s || typeof s !== 'object' || Array.isArray(s)) return s;
+            const shl = s as Record<string, unknown>;
+            return promoteObj(shl, typeof shl.description === 'string' ? shl.description : '');
+          })
+        : raw.shells;
+
+      const nextComponents = Array.isArray(raw.components)
+        ? (raw.components as unknown[]).map((c) => {
+            if (!c || typeof c !== 'object' || Array.isArray(c)) return c;
+            const cmp = c as Record<string, unknown>;
+            return promoteObj(cmp, typeof cmp.description === 'string' ? cmp.description : '');
+          })
+        : raw.components;
+
+      return {
+        ...raw,
+        schemaVersion: 6,
+        features: nextFeatures,
+        shells: nextShells,
+        components: nextComponents,
+      };
+    },
+  },
 ];
 
 export interface MigrationResult {
@@ -400,12 +608,21 @@ export function migrateProject(input: unknown): MigrationResult {
           .map((a) => {
             const rawAssetPath = typeof a.assetPath === 'string' && a.assetPath.trim() ? a.assetPath.trim() : undefined;
             const rawByteSize = typeof a.byteSize === 'number' && Number.isFinite(a.byteSize) && a.byteSize >= 0 ? a.byteSize : 0;
-            const asset: SlothSpecsProject['designSystem'] extends undefined ? never : NonNullable<SlothSpecsProject['designSystem']>['assets'][number] = {
+            const mimeType = typeof a.mimeType === 'string' ? a.mimeType : 'application/octet-stream';
+            const filename = typeof a.filename === 'string' ? a.filename : '';
+            const rawKind = typeof a.kind === 'string' ? a.kind : '';
+            const kind: AssetKind = VALID_ASSET_KINDS.has(rawKind)
+              ? (rawKind as AssetKind)
+              : isHtmlLikeAsset(mimeType, filename)
+                ? 'Prototype'
+                : 'Other';
+            const asset: NonNullable<SlothSpecsProject['designSystem']>['assets'][number] = {
               ...(a as unknown as NonNullable<SlothSpecsProject['designSystem']>['assets'][number]),
               id: typeof a.id === 'string' ? a.id : '',
               title: typeof a.title === 'string' ? a.title : '',
-              filename: typeof a.filename === 'string' ? a.filename : '',
-              mimeType: typeof a.mimeType === 'string' ? a.mimeType : 'application/octet-stream',
+              kind,
+              filename,
+              mimeType,
               dataUrl: typeof a.dataUrl === 'string' ? a.dataUrl : '',
               byteSize: rawByteSize,
             };
@@ -577,7 +794,9 @@ export function migrateProject(input: unknown): MigrationResult {
   if (!Array.isArray(working.roles)) structChanged = true;
 
   const VALID_PRIORITIES = new Set(['must', 'should', 'nice']);
-  const VALID_REQ_STATUSES = new Set(['open', 'done', 'deferred']);
+  const normalizeSortOrder = (val: unknown): number | undefined =>
+    typeof val === 'number' && Number.isFinite(val) ? val : undefined;
+
   const features: SlothSpecsProject['features'] = asObjArr(working.features).map((f) => {
     if (
       !Array.isArray(f.roleIds) ||
@@ -588,6 +807,15 @@ export function migrateProject(input: unknown): MigrationResult {
     ) {
       structChanged = true;
     }
+    if (f.kind !== undefined && (typeof f.kind !== 'string' || !VALID_FEATURE_KINDS.has(f.kind))) {
+      structChanged = true;
+    }
+    const featKind: FeatureKind =
+      typeof f.kind === 'string' && VALID_FEATURE_KINDS.has(f.kind) ? (f.kind as FeatureKind) : 'ui';
+    const featSup = normalizeSupersededItem(f, asStr(f.description));
+    if (featSup.changed) structChanged = true;
+    const featSortOrder = normalizeSortOrder(f.sortOrder);
+
     const rawReqs = asObjArr(f.requirements).map((r) => {
       if (
         typeof r.text !== 'string' ||
@@ -599,25 +827,28 @@ export function migrateProject(input: unknown): MigrationResult {
       ) {
         structChanged = true;
       }
-      if (r.status !== undefined && !VALID_REQ_STATUSES.has(r.status as string)) {
-        structChanged = true;
-      }
-      const status = VALID_REQ_STATUSES.has(r.status as string)
-        ? (r.status as NonNullable<SlothSpecsProject['features'][number]['requirements'][number]['status']>)
-        : 'open';
-      return {
+      const reqSup = normalizeSupersededItem(r, asStr(r.text));
+      if (reqSup.changed) structChanged = true;
+      const outReq: SlothSpecsProject['features'][number]['requirements'][number] = {
         ...(r as unknown as SlothSpecsProject['features'][number]['requirements'][number]),
         id: asStr(r.id),
         text: asStr(r.text),
-        status,
-        tags: asStrArr(r.tags),
+        status: reqSup.status,
+        tags: reqSup.cleanedTags ?? asStrArr(r.tags),
         schemaIds: asStrArr(r.schemaIds),
         resourceRefs: asStrArr(r.resourceRefs),
         roleIds: asStrArr(r.roleIds),
         componentIds: asStrArr(r.componentIds),
       };
+      if (reqSup.replacedBy && reqSup.replacedBy.length > 0) {
+        outReq.replacedBy = reqSup.replacedBy;
+      } else {
+        delete outReq.replacedBy;
+      }
+      return outReq;
     });
-    return {
+
+    const outFeat: SlothSpecsProject['features'][number] = {
       ...(f as unknown as SlothSpecsProject['features'][number]),
       id: asStr(f.id),
       title: asStr(f.title),
@@ -625,11 +856,29 @@ export function migrateProject(input: unknown): MigrationResult {
       priority: VALID_PRIORITIES.has(f.priority as string)
         ? (f.priority as SlothSpecsProject['features'][number]['priority'])
         : 'must',
+      kind: featKind,
+      status: featSup.status,
       roleIds: asStrArr(f.roleIds),
       schemaIds: asStrArr(f.schemaIds),
       resourceRefs: asStrArr(f.resourceRefs),
       requirements: rawReqs,
     };
+    if (featSup.replacedBy && featSup.replacedBy.length > 0) {
+      outFeat.replacedBy = featSup.replacedBy;
+    } else {
+      delete outFeat.replacedBy;
+    }
+    if (featSortOrder !== undefined) {
+      outFeat.sortOrder = featSortOrder;
+    } else {
+      delete outFeat.sortOrder;
+    }
+    if (featSup.cleanedTags && featSup.cleanedTags.length === 0 && 'tags' in outFeat) {
+      delete (outFeat as unknown as Record<string, unknown>).tags;
+    } else if (featSup.cleanedTags !== undefined && 'tags' in outFeat) {
+      (outFeat as unknown as Record<string, unknown>).tags = featSup.cleanedTags;
+    }
+    return outFeat;
   });
   if (!Array.isArray(working.features)) structChanged = true;
 
@@ -642,6 +891,9 @@ export function migrateProject(input: unknown): MigrationResult {
     ) {
       structChanged = true;
     }
+    const shlSup = normalizeSupersededItem(s, asStr(s.description));
+    if (shlSup.changed) structChanged = true;
+    const shlSortOrder = normalizeSortOrder(s.sortOrder);
     const areas = asObjArr(s.areas).map((a) => {
       if (!Array.isArray(a.featureIds) || !Array.isArray(a.schemaIds)) structChanged = true;
       return {
@@ -661,17 +913,34 @@ export function migrateProject(input: unknown): MigrationResult {
         roleIds: asStrArr(n.roleIds),
       };
     });
-    return {
+    const outShl: SlothSpecsProject['shells'][number] = {
       ...(s as unknown as SlothSpecsProject['shells'][number]),
       id: asStr(s.id),
       title: asStr(s.title),
       description: asStr(s.description),
+      status: shlSup.status,
       areas,
       navRules,
       roleIds: asStrArr(s.roleIds),
       featureIds: asStrArr(s.featureIds),
       assetIds: asStrArr(s.assetIds),
     };
+    if (shlSup.replacedBy && shlSup.replacedBy.length > 0) {
+      outShl.replacedBy = shlSup.replacedBy;
+    } else {
+      delete outShl.replacedBy;
+    }
+    if (shlSortOrder !== undefined) {
+      outShl.sortOrder = shlSortOrder;
+    } else {
+      delete outShl.sortOrder;
+    }
+    if (shlSup.cleanedTags && shlSup.cleanedTags.length === 0 && 'tags' in outShl) {
+      delete (outShl as unknown as Record<string, unknown>).tags;
+    } else if (shlSup.cleanedTags !== undefined && 'tags' in outShl) {
+      (outShl as unknown as Record<string, unknown>).tags = shlSup.cleanedTags;
+    }
+    return outShl;
   });
   if (!Array.isArray(working.shells)) structChanged = true;
 
@@ -679,6 +948,9 @@ export function migrateProject(input: unknown): MigrationResult {
     if (!Array.isArray(c.blocks) || !Array.isArray(c.featureIds) || !Array.isArray(c.schemaIds)) {
       structChanged = true;
     }
+    const cmpSup = normalizeSupersededItem(c, asStr(c.description));
+    if (cmpSup.changed) structChanged = true;
+    const cmpSortOrder = normalizeSortOrder(c.sortOrder);
     const blocks = asObjArr(c.blocks).map((b) => {
       if (!Array.isArray(b.featureIds) || !Array.isArray(b.reqIds)) structChanged = true;
       return {
@@ -689,16 +961,33 @@ export function migrateProject(input: unknown): MigrationResult {
         reqIds: asStrArr(b.reqIds),
       };
     });
-    return {
+    const outCmp: SlothSpecsProject['components'][number] = {
       ...(c as unknown as SlothSpecsProject['components'][number]),
       id: asStr(c.id),
       title: asStr(c.title),
       description: asStr(c.description),
+      status: cmpSup.status,
       blocks,
       featureIds: asStrArr(c.featureIds),
       schemaIds: asStrArr(c.schemaIds),
       assetIds: asStrArr(c.assetIds),
     };
+    if (cmpSup.replacedBy && cmpSup.replacedBy.length > 0) {
+      outCmp.replacedBy = cmpSup.replacedBy;
+    } else {
+      delete outCmp.replacedBy;
+    }
+    if (cmpSortOrder !== undefined) {
+      outCmp.sortOrder = cmpSortOrder;
+    } else {
+      delete outCmp.sortOrder;
+    }
+    if (cmpSup.cleanedTags && cmpSup.cleanedTags.length === 0 && 'tags' in outCmp) {
+      delete (outCmp as unknown as Record<string, unknown>).tags;
+    } else if (cmpSup.cleanedTags !== undefined && 'tags' in outCmp) {
+      (outCmp as unknown as Record<string, unknown>).tags = cmpSup.cleanedTags;
+    }
+    return outCmp;
   });
   if (!Array.isArray(working.components)) structChanged = true;
 
@@ -760,8 +1049,9 @@ export function migrateProject(input: unknown): MigrationResult {
   if (!docsDir) {
     delete project.docsDir;
   }
-  // Strip JSON Schema annotation cleanly without flagging a migration
+  // Strip JSON Schema annotation and transient split-layout marker cleanly without flagging a migration
   delete (project as unknown as Record<string, unknown>).$schema;
+  delete (project as unknown as Record<string, unknown>).layout;
 
   const migrated =
     appliedSteps.length > 0 ||
